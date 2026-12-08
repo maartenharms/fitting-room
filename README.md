@@ -17,12 +17,14 @@ https://www.nexusmods.com/skyrimspecialedition/mods/185342
 
 ## User Requirements
 
-* Skyrim SE 1.5.97, or AE 1.6.317 and later. Support for 1.7.104 is in testing. VR is not supported.
+* Skyrim SE 1.5.97, or AE 1.6.317 up to 1.6.1170. AE 1.7 is not supported yet. VR is not supported.
 * [SKSE64](https://skse.silverlock.org/) for your runtime
 * [Address Library for SKSE Plugins](https://www.nexusmods.com/skyrimspecialedition/mods/32444)
 	* The SE or the AE database, whichever matches your game
 * [FLICK](https://www.nexusmods.com/skyrimspecialedition/mods/181603)
-	* The UI framework the editor draws on. Install FLICK's AE build on AE.
+	* 1.10.1 or newer, the UI framework the editor draws on
+* [Show Player In Inventory](https://www.nexusmods.com/skyrimspecialedition/mods/178689) 3.0.9 or newer
+* [Menu Studio](https://www.nexusmods.com/skyrimspecialedition/mods/185362), optional, for backgrounds and studio lighting in the editor
 * [OBody NG](https://www.nexusmods.com/skyrimspecialedition/mods/77016) 4.4.0 or newer, optional, for per-outfit body presets
 
 ## Building
