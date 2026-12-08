@@ -8,19 +8,9 @@
 #include <cstdint>
 
 namespace OS::TextureLoad {
-
     namespace {
-
-        // BSShaderTextureSet creation, the one REL surface here: SE 99886 is
-        // the ctor CommonLib mallocs behind, AE 107172 the engine's own Create.
-        // Same pair PreviewSwapCapture::kCreateId names; kept in one place so
-        // the two never disagree about which id gates the loader.
         inline constexpr REL::RelocationID kCreateId{ 99886, 107172 };
 
-        // The set's loader: vfunc slot 38 fills an out NiPointer for one
-        // texture slot. The vendored header declares SetTexture on this slot
-        // with a storing signature the engine body does not have, so the call
-        // goes through the vtable with the real one.
         using LoadTexture_t = void(RE::BSTextureSet*, std::uint32_t,
                                    RE::NiPointer<RE::NiSourceTexture>&);
 
@@ -39,7 +29,6 @@ namespace OS::TextureLoad {
                 return false;
             }
         }
-
     }  // namespace
 
     bool LoaderOk() {
@@ -71,7 +60,7 @@ namespace OS::TextureLoad {
         set->SetTexturePath(RE::BSTextureSet::Texture::kDiffuse, a_rooted.c_str());
         std::uint32_t code = 0;
         if (!LoadTextureSEH(set.get(), &tex, &code)) {
-            spdlog::warn("TextureLoad: '{}' FAULTED with 0x{:08X}.", a_rooted, code);
+            spdlog::warn("TextureLoad: '{}' faulted with 0x{:08X}.", a_rooted, code);
             tex.reset();
         }
         return tex;
@@ -80,5 +69,4 @@ namespace OS::TextureLoad {
     RE::NiPointer<RE::NiSourceTexture> LoadRelative(std::string_view a_relative) {
         return LoadRooted(Rooted(a_relative));
     }
-
 }  // namespace OS::TextureLoad

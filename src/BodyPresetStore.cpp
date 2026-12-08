@@ -9,20 +9,14 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <random>
-#include <set>
 
 namespace OS {
-
     namespace {
         constexpr std::uintmax_t kMaxPresetBytes = 1024u * 1024u;
 
-        // The codec moved to BodyPresetJson so the profile codec can embed a
-        // preset payload without a second serializer; the store keeps its
-        // filesystem duties and these local names.
         using BodyPresetJson::FromJson;
         using BodyPresetJson::Lower;
         using BodyPresetJson::ToJson;
@@ -253,5 +247,4 @@ namespace OS {
         }
         return true;
     }
-
 }  // namespace OS

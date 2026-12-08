@@ -1,7 +1,3 @@
-// Apply-order tests. The sequence IS the two-painter resolution (spec
-// section 6), so the full order is pinned as one literal list of the log
-// labels: a reorder is a regression even when every step passes alone, and
-// this is the test the spec's section 9 asks for.
 #include "ProfilePlan.h"
 
 #include <cstdio>
@@ -26,11 +22,7 @@ static std::vector<std::string> Labels(const std::vector<OS::ProfilePlan::Step>&
 int main() {
     using namespace OS::ProfilePlan;
 
-    {  // ⚠⚠ THE order, as log labels. Character first (it decides WHO the
-       // rest applies to, the 2026-08-22 male-body field report made
-       // executable), face second, weight before body and shape, overlays
-       // last. Changing this list is changing the two-painter resolution;
-       // do not "fix" this test to match a reorder.
+    {  // The order, as log labels. Character first (it decides who the
         const auto full = Labels(Build(AllOn()));
         const std::vector<std::string> pinned{ "character", "face", "outfit",
                                                "makeup", "weight", "body",
@@ -54,9 +46,6 @@ int main() {
     }
 
     {  // The character block participates like any other: presence drives
-       // the default, the checkbox masks it, and its step leads. Forged from
-       // the field pair the switch exists for: a look captured on
-       // UBE_AllRace.esp|05A198 female, applied to somebody else.
         OS::ProfileCodec::Profile p;
         p.name = "Umbrael 5";
         OS::ProfileCodec::CharacterBlock character;
@@ -70,7 +59,7 @@ int main() {
               (std::vector<std::string>{ "character", "skin" }));
 
         Participation noSwitch = AllOn();
-        noSwitch.character     = false;  // the user unticked Character
+        noSwitch.character     = false;
         CHECK(Labels(Build(And(take, noSwitch))) ==
               std::vector<std::string>{ "skin" });
     }
@@ -91,8 +80,6 @@ int main() {
     }
 
     {  // The dye half rides the outfit step: either checkbox alone still
-       // takes the ONE step, and neither adds a new label to the pinned
-       // order (a ninth label would be a reorder by another name).
         OS::ProfileCodec::Profile p;
         p.name   = "Aria";
         p.outfit = OS::Outfit{};
@@ -122,7 +109,7 @@ int main() {
         p.skin     = OS::ProfileCodec::SkinBlock{ "UBE" };
         p.weight   = 58.1f;
         Participation boxes = AllOn();
-        boxes.face          = false;  // the user unticked the face
+        boxes.face          = false;
         const auto steps = Labels(Build(And(ParticipationFor(p), boxes)));
         const std::vector<std::string> pinned{ "weight", "skin" };
         CHECK(steps == pinned);
@@ -139,8 +126,6 @@ int main() {
     }
 
     {  // EveryUsable() is the All button: present blocks, minus what the
-       // rig cannot honour. Never AllOn() - a tick on an absent block is a
-       // promise the apply cannot keep.
         OS::ProfileCodec::Profile p;
         p.name   = "Aria";
         p.face   = OS::ProfileCodec::FaceBlock{ "FR_Aria" };

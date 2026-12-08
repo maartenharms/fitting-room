@@ -5,17 +5,14 @@
 #include "BodyStudioDraft.h"
 #include "BodyStudioLayout.h"
 #include "BodyWeight.h"
-#include "FoldAll.h"  // expand/collapse all, shared with every other page
 #include "DefaultBody.h"
 #include "BuildChannel.h"
 #include "Settings.h"
-#include "EditorStyle.h"
-#include "ChamferPanel.h"  // the cut-corner button: FUCK::Button cannot be either
 #include "FuckCompat.h"
 #include "BodyMeshPath.h"
 #include "BodyCardScene.h"   // one preset -> the scene that photographs it
 #include "PreviewCardUI.h"   // the same card the appearance pane draws
-#include "Icons.h"
+#include "FUCK/IconsFontAwesome6.h"
 #include "Tutorial.h"  // action steps and the anchors they ring
 #include "UndoRedoKeys.h"  // Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y, shared with every other page
 #include "EditorUI.h"  // FocusRightPaneOnGamepad: picking a preset opens the pane
@@ -28,12 +25,10 @@
 #include <cctype>
 #include <cmath>
 #include <optional>
-#include <set>
 #include <string>
 #include <vector>
 
 namespace OS::BodyStudioUI {
-
     namespace {
         enum class SourceFilter : std::uint8_t { kAll, kInstalled, kCustom };
         enum class Endpoint : std::uint8_t { kBoth, kSmall, kBig };
@@ -51,29 +46,41 @@ namespace OS::BodyStudioUI {
             bool narrowEditor{ false };
             std::vector<BodyPreset> undo;
             std::vector<BodyPreset> redo;
-            std::string status{ "Choose an installed preset to customize." };
+            std::string status;  // what the last action did, for the status line's tooltip
             std::string pendingDeleteId;
             std::vector<std::string> allowedNames;
 
-            // ---- the body this character arrived on ------------------------
-            // Captured once per subject; see BuiltBody in BodyPreset.h for why
-            // it must not be re-read while the page is open. builtPreset is an
-            // OBody name the catalog resolves; builtCustom is filled instead
-            // when the character wears a preset this mod authored, which
-            // already knows its own set and family.
             std::string builtMesh;    // the body mesh the subject is wearing
-            std::string builtLogged;  // the last verdict written to the log
+            std::string builtLogged;
         } g;
 
         constexpr std::size_t kUndoLimit = 64;
-        inline const std::vector<std::string> kSourceFilterLabels{
-            "All", "Installed", "Custom"
-        };
+        // Read when drawn, as the translations aren't loaded when statics are built
+        [[nodiscard]] std::vector<std::string> SourceFilterLabels() {
+            return { "$MFR_Body_FilterAll"_T, "$MFR_BodyInstalled"_T, "$MFR_BodyCustom"_T };
+        }
         inline const std::vector<std::string> kBlankSourceFilterLabels(3);
-        inline const std::vector<std::string> kEndpointLabels{
-            "Both", "Small", "Big"
-        };
+        [[nodiscard]] std::vector<std::string> EndpointLabels() {
+            return { "$MFR_Body_EndBoth"_T, "$MFR_Body_EndSmall"_T, "$MFR_Body_EndBig"_T };
+        }
         inline const std::vector<std::string> kBlankEndpointLabels(3);
+
+        // A sex or body family as the player reads it. The names in BodyPreset stay English for the files and the log
+        [[nodiscard]] const char* SexLabel(BodySex a_sex) {
+            switch (a_sex) {
+                case BodySex::kFemale:  return "$MFR_Body_Female"_T;
+                case BodySex::kMale:    return "$MFR_Body_Male"_T;
+                case BodySex::kUnknown: break;
+            }
+            return "$MFR_Body_Unknown"_T;
+        }
+        [[nodiscard]] const char* FamilyLabel(BodyFamily a_family) {
+            switch (a_family) {
+                case BodyFamily::kGenericV1: return "$MFR_Body_FamilyOther"_T;
+                case BodyFamily::kUnknown:   return "$MFR_Body_Unknown"_T;
+                default:                     return BodyFamilyName(a_family);  // 3BA, UBE, HIMBO and CBBE are names
+            }
+        }
 
         [[nodiscard]] std::string Lower(std::string_view a_value) {
             std::string out(a_value);
@@ -128,12 +135,13 @@ namespace OS::BodyStudioUI {
         void OpenInstalled(const BodyCatalogPreset& a_item, RE::Actor* a_actor,
                            BodyStudioProof::ORefitPolicy a_policy, bool a_narrow) {
             if (!a_item.authorable) {
-                g.status = a_item.diagnostic;
+                g.status = FUCK::Translate(a_item.diagnostic.c_str());
                 return;
             }
             g.edit = a_item.seed;
             g.edit->id.clear();
-            g.edit->name += " Custom";
+            g.edit->name += " ";
+            g.edit->name += "$MFR_Body_CustomSuffix"_T;
             g.saved = *g.edit;
             g.sourceCustom = false;
             g.emptyDraft = false;
@@ -141,7 +149,7 @@ namespace OS::BodyStudioUI {
             g.undo.clear();
             g.redo.clear();
             g.narrowEditor = a_narrow;
-            g.status = "Installed reference loaded. Move a slider to claim a live custom preview.";
+            g.status = "$MFR_Body_StInstalled"_T;
             BodyStudioProof::QueueInstalled(a_actor, a_item.seed.sourcePreset, a_policy);
         }
 
@@ -155,7 +163,7 @@ namespace OS::BodyStudioUI {
             g.undo.clear();
             g.redo.clear();
             g.narrowEditor = a_narrow;
-            g.status = "Custom preset loaded.";
+            g.status = "$MFR_Body_StCustom"_T;
             Preview(a_actor, a_policy);
         }
 
@@ -163,7 +171,7 @@ namespace OS::BodyStudioUI {
                        BodyStudioProof::ORefitPolicy a_policy, bool a_narrow) {
             auto draft = MakeEmptyBodyDraft(a_source);
             if (!draft) {
-                g.status = "Choose a compatible body before starting an empty preset.";
+                g.status = "$MFR_Body_StNoEmpty"_T;
                 return;
             }
             g.edit = std::move(*draft);
@@ -174,7 +182,7 @@ namespace OS::BodyStudioUI {
             g.undo.clear();
             g.redo.clear();
             g.narrowEditor = a_narrow;
-            g.status = "Empty body loaded. Adjust any slider, then save the preset.";
+            g.status = "$MFR_Body_StEmpty"_T;
             Preview(a_actor, a_policy);
         }
 
@@ -209,17 +217,12 @@ namespace OS::BodyStudioUI {
             return nullptr;
         }
 
-        // Match the Hair/ORefit enum row: the native control owns its arrows,
-        // controller focus and hit box, while the regular editor font owns the
-        // centred value. FLICK otherwise forces its large display font here.
         template <typename E>
         void DrawEnumStepper(const char* a_label, E* a_value,
                              const std::vector<std::string>& a_labels,
                              const std::vector<std::string>& a_blanks,
                              const char* a_tooltip) {
-            if (FUCK::EnumStepper(a_label, a_value, a_blanks, false)) {
-                EditorStyle::PlayUISound("UIMenuFocus");
-            }
+            (void)FUCK::EnumStepper(a_label, a_value, a_blanks, false);
             const int current = std::clamp(static_cast<int>(*a_value), 0,
                                            static_cast<int>(a_labels.size()) - 1);
             const char* text = a_labels[static_cast<std::size_t>(current)].c_str();
@@ -234,33 +237,10 @@ namespace OS::BodyStudioUI {
         }
 
         void DrawSourceFilter() {
-            DrawEnumStepper("Source", &g.filter, kSourceFilterLabels,
-                            kBlankSourceFilterLabels,
-                            "Choose which body preset sources to show");
+            DrawEnumStepper("$MFR_ColSource"_T, &g.filter, SourceFilterLabels(), kBlankSourceFilterLabels,
+                            "$MFR_Body_FilterTip"_T);
         }
 
-        // Which body is this character on? Answered once per subject and then
-        // left alone.
-        //
-        // ⚠ ONCE, AND NOT BECAUSE THE READ IS DEAR. Every row on this page
-        // previews itself onto the character as you click it, so asking the
-        // engine each frame would answer with whatever was clicked last: pick
-        // one preset and the list rearranges under the cursor, and picking a
-        // second could hide the first. The question is which body they walked
-        // in wearing.
-        //
-        // Which body is this character wearing? Read straight off the
-        // character, every frame, and it is cheap enough to do that.
-        //
-        // ⚠⚠ NO CAPTURE AND NO TRIGGER ANY MORE, AND THAT IS THE POINT. This
-        // asked OBody which preset was assigned, which meant every click in the
-        // list below became the answer, because clicking previews by PUTTING
-        // THE PRESET ON the character. Two rounds of freezing that value went
-        // by before the source was the thing that changed: capture-once, then a
-        // race-change trigger, both working exactly as designed and both
-        // holding a polluted answer. A mesh path cannot be polluted, because
-        // nothing this mod does writes one, so there is nothing left to freeze
-        // against. See BodyMeshPath.h.
         void CaptureBuiltBody(RE::Actor* a_actor) {
             g.builtMesh = BuiltBodyMeshKey(a_actor);
         }
@@ -269,11 +249,7 @@ namespace OS::BodyStudioUI {
             const BodySlideCatalogSnapshot& a_catalog) {
             BuiltBody out;
             out.meshKey = g.builtMesh;
-            // See the same line in EditorUI: two bodies can build to one path,
-            // so the family still has to be available to prove a misfit.
             out.family = a_catalog.FamilyForMesh(g.builtMesh);
-            // The set arm of BodyFitCompatible was unreachable while this
-            // stayed empty; see the same line in EditorUI::BodyFitFilterNow.
             out.sourceSet = std::string{ a_catalog.SetForMesh(g.builtMesh) };
             return out;
         }
@@ -284,22 +260,10 @@ namespace OS::BodyStudioUI {
             std::size_t hidden{ 0 };
         };
 
-        // ⚠⚠ A FILTER THAT WOULD EMPTY THE LIST DOES NOT RUN, and this backstop
-        // is the point rather than a nicety. Every rule in BodyFitCompatible
-        // fails open at an unknown, but "known and every single preset
-        // disagrees" is not an unknown - it is a confident answer that leaves
-        // the player staring at a page with nothing on it and no way to tell
-        // whether their presets are gone. An install where nothing matches is
-        // an install where the classification is wrong, not one where the
-        // player owns no usable bodies.
         [[nodiscard]] FitFilter ResolveFitFilter(
             const BodySlideCatalogSnapshot& a_catalog,
             const std::vector<BodyPreset>&  a_custom) {
             FitFilter out;
-            // ⚠ THE SETTING IS READ FIRST AND NOTHING BELOW IT RUNS. Off means
-            // no walk of the list and every preset offered, which is the same
-            // shape an unknown body already produces. Settings.h says why it
-            // defaults on.
             if (!Settings::GetSingleton().bodyFitFilter) {
                 return out;
             } else {
@@ -308,8 +272,6 @@ namespace OS::BodyStudioUI {
                 return out;
             }
             std::size_t kept = 0;
-            // A custom preset carries no mesh of its own; its slider set
-            // names one. See BodyCatalogPreset::outputMesh.
             for (const auto& preset : a_custom) {
                 if (BodyFitCompatible(preset, a_catalog.MeshForSet(preset.sourceSet),
                                       out.built)) {
@@ -334,12 +296,6 @@ namespace OS::BodyStudioUI {
             }
         }
 
-        // ⚠ ONE LINE, AND ONLY WHEN THE ANSWER MOVES. This runs every frame, so
-        // it remembers what it last said. It exists because the first field
-        // report on this filter was "it did not update", and there was no way
-        // to tell a stale capture from a preset OBody had not reclassified.
-        // Now the log says which preset the character is on, what it resolved
-        // to, and how many rows that took away.
         void LogFitFilter(const FitFilter& a_fit) {
             const auto line = OS::ui::FormatF(
                 "Bodies: body mesh '%s', family %s; filter %s, %zu hidden",
@@ -353,25 +309,12 @@ namespace OS::BodyStudioUI {
             spdlog::info("{}", line);
         }
 
-        // One preset's card in the library grid. The click and the tooltip
-        // stay with the caller, which is the only part that differs between
-        // the two sections.
-        //
-        // ⚠ THE SCENE IS A LOCAL AND THAT IS SAFE, because DrawPreviewCard
-        // reads the pointer synchronously and the request copies what it
-        // needs. Holding one across frames would be the bug.
         [[nodiscard]] OS::PreviewCardUI::PreviewCardResult DrawLibraryCard(
             const BodyCardScene::Context& a_ctx, const std::string& a_name,
             const std::vector<BodySliderValue>& a_sliders, const std::string& a_setName,
             float a_side, bool a_selected, std::size_t a_order) {
             const auto scene = BodyCardScene::Build(a_ctx, a_name, a_sliders, a_setName);
             OS::PreviewCardUI::PreviewCardDesc d;
-            // ⚠ A BODY PRESET HAS NO FORM, so the id stack is scoped by a hash
-            // of its name, the same way the appearance pane scopes it, WITH THE
-            // ORDINAL MIXED IN: two installed preset files can carry the same
-            // display name, and two cards hashing alike are two visible items
-            // on one ImGui id (the "conflicting ID" debug flash, field
-            // 2026-08-11). Favourites key elsewhere and never see this.
             d.pushId = static_cast<std::uint32_t>(
                 (PreviewGrid::Fnv1a64(a_name) ^
                  (static_cast<std::uint64_t>(a_order) * 0x9E3779B97F4A7C15ull)) &
@@ -399,26 +342,15 @@ namespace OS::BodyStudioUI {
                          const std::vector<BodyPreset>& a_custom, bool a_narrow,
                          std::string_view a_currentInstalledPreset,
                          std::string_view a_currentCustomPresetId) {
-            FUCK::TextDisabled("BODY PRESETS");
+            FUCK::TextDisabled("%s", "$MFR_Body_LibraryTitle"_T);
 
-            const auto searchIcon = Icons::Utf8(Icons::kSearch);
-            FUCK::AlignTextToFramePadding();
-            FUCK::TextUnformatted(searchIcon.c_str());
-            FUCK::SameLine();
             FUCK::SetNextItemWidth(-1.0f);
-            FUCK::InputText("##body_search", &g.search);
-            ChamferPanel::NoteFrameWidgetHeight();
+            FUCK::FilterBox("##body_search", &g.search);
             if (FUCK::IsItemHovered() && g.search.empty()) {
-                FUCK::SetTooltip("Search body presets");
+                FUCK::SetTooltip("$MFR_Body_SearchPresets"_T);
             }
             DrawSourceFilter();
 
-            // ⚠ CARDS ONLY WHERE THERE IS ROOM FOR THEM. This library is a
-            // sidebar beside the slider editor, and in the compact layout it
-            // is the whole page for one breath before the editor replaces it.
-            // A grid of thumbnails in a column that narrow is worse than the
-            // list it replaced, so the list stays as the fallback rather than
-            // being deleted.
             const bool useCards = Settings::GetSingleton().previewGrid && !a_narrow;
             const float cardSide =
                 OS::ui::FontSize() * Settings::GetSingleton().previewCardScale;
@@ -426,10 +358,6 @@ namespace OS::BodyStudioUI {
             // character's weight, and a grid callback runs per card.
             const auto bodyCtx = BodyCardScene::MakeContext(&a_catalog, a_actor);
 
-            // ⚠ NO NOTICE ABOVE THE LIST. One was drawn here and taken back out
-            // (user 2026-08-08). The count of what is hidden is a line of
-            // apology over a list that is simply correct, and it sat on the one
-            // strip of this pane that is always visible.
             CaptureBuiltBody(a_actor);
             const auto fit = ResolveFitFilter(a_catalog, a_custom);
             LogFitFilter(fit);
@@ -437,13 +365,13 @@ namespace OS::BodyStudioUI {
 
             FUCK::BeginChild("body_library_rows", ImVec2(0, 0), false);
             if (BodySlideCatalog::GetSingleton().Scanning()) {
-                FUCK::TextDisabled("Scanning BodySlide projects...");
+                FUCK::TextDisabled("%s", "$MFR_Body_Scanning"_T);
             }
             if (g.filter != SourceFilter::kInstalled) {
                 const auto* emptySource = ResolveEmptySource(
                     a_actorFemale, a_catalog, a_custom, a_currentInstalledPreset,
                     a_currentCustomPresetId);
-                const bool emptyVisible = Matches("Empty body");
+                const bool emptyVisible = Matches("$MFR_Body_Empty"_T);
                 std::size_t matches = 0;
                 for (const auto& preset : a_custom) {
                     if (fit.active &&
@@ -453,34 +381,28 @@ namespace OS::BodyStudioUI {
                     }
                     if (Matches(preset.name)) ++matches;
                 }
-                if (OS::ui::FramedHeader("Custom", ImGuiTreeNodeFlags_DefaultOpen)) {
+                if (FUCK::CollapsingHeader("$MFR_BodyCustom"_T, ImGuiTreeNodeFlags_DefaultOpen)) {
                     if (emptyVisible) {
                         FUCK::PushID("empty_body_draft");
                         FUCK::BeginDisabled(!emptySource);
-                        if (FUCK::Selectable("Empty body", g.emptyDraft) && emptySource) {
+                        if (FUCK::Selectable("$MFR_Body_Empty"_T, g.emptyDraft) && emptySource) {
                             OS::Tutorial::NotifyAction(
                                 OS::Tutorial::Action::kPickedBodyPreset);
                             OpenEmpty(*emptySource, a_actor, a_policy, a_narrow);
-                            EditorStyle::PlayUISound("UIMenuFocus");
                         }
                         FUCK::EndDisabled();
                         if (FUCK::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
                             if (emptySource) {
-                                OS::ui::SetTooltipF(
-                                    "Start with every slider at zero\n%s / %s",
-                                    BodySexName(emptySource->sex),
-                                    BodyFamilyName(emptySource->family));
+                                OS::ui::SetTooltipF("$MFR_Body_EmptyTip"_T, SexLabel(emptySource->sex),
+                                                    FamilyLabel(emptySource->family));
                             } else {
-                                FUCK::SetTooltip(
-                                    "Choose an installed or custom body first so the empty "
-                                    "body uses the correct slider set");
+                                FUCK::SetTooltip("$MFR_Body_EmptyNoSourceTip"_T);
                             }
                         }
                         FUCK::PopID();
                     }
                     if (matches == 0 && !emptyVisible) {
-                        FUCK::TextDisabled(g.search.empty() ? "No custom presets yet."
-                                                            : "No custom presets match this search.");
+                        FUCK::TextDisabled("%s", g.search.empty() ? "$MFR_Body_NoCustom"_T : "$MFR_Body_NoCustomMatch"_T);
                     }
                     std::vector<const BodyPreset*> customShown;
                     if (useCards) {
@@ -504,7 +426,6 @@ namespace OS::BodyStudioUI {
                                     g.edit && g.edit->id == preset.id, a_i);
                                 if (r.clicked) {
                                     OpenCustom(preset, a_actor, a_policy, a_narrow);
-                                    EditorStyle::PlayUISound("UIMenuFocus");
                                     OS::Tutorial::NotifyAction(
                                         OS::Tutorial::Action::kPickedBodyPreset);
                                 }
@@ -524,7 +445,6 @@ namespace OS::BodyStudioUI {
                         if (FUCK::Selectable(preset.name.c_str(),
                                              g.edit && g.edit->id == preset.id)) {
                             OpenCustom(preset, a_actor, a_policy, a_narrow);
-                            EditorStyle::PlayUISound("UIMenuFocus");
                             // A pad has no way back to the pane this just
                             // filled, so send it there.
                             OS::EditorUI::FocusRightPaneOnGamepad();
@@ -535,33 +455,20 @@ namespace OS::BodyStudioUI {
                         }
                         FUCK::EndDisabled();
                         if (FUCK::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                            OS::ui::SetTooltipF("%s / %s\nSource: %s",
-                                                BodySexName(preset.sex),
-                                                BodyFamilyName(preset.family),
-                                                preset.sourcePreset.c_str());
+                            OS::ui::SetTooltipF("$MFR_Body_PresetTip"_T, SexLabel(preset.sex),
+                                                FamilyLabel(preset.family), preset.sourcePreset.c_str());
                         }
                         FUCK::PopID();
                     }
                 }
             }
             if (g.filter != SourceFilter::kCustom) {
-                // ⚠⚠ THE COUNT AND THE GRID ASK THE SAME QUESTION NOW. This
-                // counter used to test the fit filter and the search only,
-                // while the card grid below dropped every row that was also
-                // non-authorable or the wrong sex. An install whose surviving
-                // rows were all unusable therefore drew an EMPTY grid with no
-                // "No installed presets found." underneath it, because the
-                // count had happily counted the rows the grid then deleted. Two
-                // readers of one answer drift in the gap between them.
                 const auto passesFilters = [&](const BodyCatalogPreset& a_item) {
                     return (!fit.active ||
                             BodyFitCompatible(a_item.seed, a_item.outputMesh,
                                               fit.built)) &&
                            Matches(a_item.seed.name);
                 };
-                // The card layout can only draw a row it can open; the list
-                // layout draws it disabled with its diagnostic on the tooltip,
-                // which is why the two counts differ by design.
                 const auto usable = [&](const BodyCatalogPreset& a_item) {
                     return a_item.authorable &&
                            BodySexCompatible(a_item.seed.sex, a_actorFemale);
@@ -572,10 +479,9 @@ namespace OS::BodyStudioUI {
                     if (useCards && !usable(item)) continue;
                     ++matches;
                 }
-                if (OS::ui::FramedHeader("Installed", ImGuiTreeNodeFlags_DefaultOpen)) {
+                if (FUCK::CollapsingHeader("$MFR_BodyInstalled"_T, ImGuiTreeNodeFlags_DefaultOpen)) {
                     if (matches == 0) {
-                        FUCK::TextDisabled(g.search.empty() ? "No installed presets found."
-                                                            : "No installed presets match this search.");
+                        FUCK::TextDisabled("%s", g.search.empty() ? "$MFR_Body_NoInstalled"_T : "$MFR_Body_NoInstalledMatch"_T);
                     }
                     std::vector<const BodyCatalogPreset*> installedShown;
                     if (useCards) {
@@ -597,7 +503,6 @@ namespace OS::BodyStudioUI {
                                     OS::Tutorial::NotifyAction(
                                         OS::Tutorial::Action::kPickedBodyPreset);
                                     OpenInstalled(item, a_actor, a_policy, a_narrow);
-                                    EditorStyle::PlayUISound("UIMenuFocus");
                                 }
                             });
                     }
@@ -613,16 +518,15 @@ namespace OS::BodyStudioUI {
                             OS::Tutorial::NotifyAction(
                                 OS::Tutorial::Action::kPickedBodyPreset);
                             OpenInstalled(item, a_actor, a_policy, a_narrow);
-                            EditorStyle::PlayUISound("UIMenuFocus");
                         }
                         FUCK::EndDisabled();
                         if (FUCK::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
                             OS::ui::SetTooltipF("%s\n%s / %s\n%s",
                                                 item.seed.sourceSet.c_str(),
-                                                BodySexName(item.seed.sex),
-                                                BodyFamilyName(item.seed.family),
-                                                compatible ? "Customize"
-                                                           : item.diagnostic.c_str());
+                                                SexLabel(item.seed.sex),
+                                                FamilyLabel(item.seed.family),
+                                                compatible ? "$MFR_Body_Customize"_T
+                                                           : FUCK::Translate(item.diagnostic.c_str()));
                         }
                         FUCK::PopID();
                     }
@@ -635,8 +539,8 @@ namespace OS::BodyStudioUI {
         // lines, no heading and no explanatory wall of text.
         void DrawEmptyEditorPrompt() {
             const std::array<const char*, 2> lines{
-                "Pick a preset on the left to begin.",
-                "Its body sliders appear here."
+                "$MFR_Body_PickPrompt1"_T,
+                "$MFR_Body_PickPrompt2"_T
             };
             const float availableWidth = FUCK::GetContentRegionAvail().x;
             const float availableHeight = FUCK::GetContentRegionAvail().y;
@@ -658,20 +562,10 @@ namespace OS::BodyStudioUI {
         }
 
         void DrawEndpointMode() {
-            DrawEnumStepper("Edit values", &g.endpoint, kEndpointLabels,
-                            kBlankEndpointLabels,
-                            "Choose which BodySlide endpoint each slider changes");
+            DrawEnumStepper("$MFR_Body_EditValues"_T, &g.endpoint, EndpointLabels(), kBlankEndpointLabels,
+                            "$MFR_Body_EditValuesTip"_T);
         }
 
-        // ⚠ THE SAME PER-CHARACTER WEIGHT THE OUTFIT BODY PANE EDITS, not a
-        // second setting. There is only one value and it is the engine's
-        // (TESNPC::weight), so the two pages cannot drift apart.
-        //
-        // ⚠ AND IT BELONGS BESIDE "Edit values" SPECIFICALLY. This page authors
-        // the SMALL and BIG endpoint of every slider; weight is where between
-        // those two the character actually sits. Editing endpoints without
-        // being able to move the weight means authoring blind at one end of a
-        // range you cannot see the middle of.
         void DrawWeight(RE::Actor* a_actor, BodyStudioProof::ORefitPolicy a_policy) {
             if (!a_actor) {
                 return;
@@ -679,8 +573,6 @@ namespace OS::BodyStudioUI {
             const bool  canEdit = OS::BodyWeight::CanEdit(a_actor);
             const float actual  = OS::BodyWeight::Of(a_actor);
 
-            // Latched edit buffer; see EditorUI's copy for why binding a slider
-            // straight to the live actor value cannot work.
             static std::uint32_t s_owner{ 0 };
             static float         s_edit{ 0.0f };
             static bool          s_editing{ false };
@@ -698,23 +590,16 @@ namespace OS::BodyStudioUI {
                 FUCK::BeginDisabled();
             }
             FUCK::SetNextItemWidth(-1.0f);
-            FUCK::SliderFloat("##bs_weight", &s_edit, 0.0f, 100.0f, "$FR_BodyWeight"_T);
+            FUCK::SliderFloat("##bs_weight", &s_edit, 0.0f, 100.0f, "$MFR_BodyWeight"_T);
             const bool active  = FUCK::IsItemActive();
             const bool hovered = FUCK::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
             if (!canEdit) {
                 FUCK::EndDisabled();
             }
-            // Disabled case only; see the note on the outfit pane's copy of this
-            // slider for why the explanatory tooltip went and this one stayed.
             if (hovered && !canEdit) {
-                FUCK::SetTooltip("$FR_BodyWeightShared"_T);
+                FUCK::SetTooltip("$MFR_BodyWeightShared"_T);
             }
 
-            // ⚠ Preview, NOT RestoreStagedBody. The outfit pane puts back
-            // whatever the OUTFIT names; this page has an unsaved edit buffer
-            // open, and re-applying the saved body under the author would throw
-            // their in-progress work off the character. Preview re-applies the
-            // buffer, which is what rebuilds the plan at the new weight here.
             const auto push = [&](float a_value) {
                 OS::BodyWeight::Set(a_actor, a_value);
                 Preview(a_actor, a_policy);
@@ -743,7 +628,7 @@ namespace OS::BodyStudioUI {
                 return;
             }
             auto& edit = *g.edit;
-            if (a_narrow && ChamferPanel::Button("<  Body presets").clicked) {
+            if (a_narrow && OS::ui::Button("$MFR_Body_Back"_T).clicked) {
                 if (g.emptyDraft) {
                     RestoreEmptySource(a_actor, a_policy);
                 } else if (Dirty()) {
@@ -754,27 +639,22 @@ namespace OS::BodyStudioUI {
             }
             if (a_narrow) FUCK::Separator();
 
-            FUCK::TextDisabled(g.sourceCustom ? "CUSTOM PRESET" : "NEW CUSTOM PRESET");
+            FUCK::TextDisabled("%s", g.sourceCustom ? "$MFR_Body_EditorTitle"_T : "$MFR_Body_EditorTitleNew"_T);
             FUCK::SetNextItemWidth(-1.0f);
             const BodyPreset beforeName = edit;
             const bool bodyNameEdited = FUCK::InputText("##body_preset_name", &edit.name);
-            ChamferPanel::NoteFrameWidgetHeight();
             if (bodyNameEdited) Remember(beforeName);
-            FUCK::TextDisabled("%s  /  %s  /  Source: %s", BodySexName(edit.sex),
-                               BodyFamilyName(edit.family), edit.sourcePreset.c_str());
+            FUCK::TextDisabled("$MFR_Body_EditorFacts"_T, SexLabel(edit.sex), FamilyLabel(edit.family),
+                               edit.sourcePreset.c_str());
             FUCK::Separator();
 
             DrawEndpointMode();
             DrawWeight(a_actor, a_policy);
 
-            const auto searchIcon = Icons::Utf8(Icons::kSearch);
-            FUCK::AlignTextToFramePadding();
-            FUCK::TextUnformatted(searchIcon.c_str());
-            FUCK::SameLine();
             FUCK::SetNextItemWidth(-1.0f);
-            FUCK::InputText("##body_slider_search", &g.sliderSearch);
+            FUCK::FilterBox("##body_slider_search", &g.sliderSearch);
             if (FUCK::IsItemHovered() && g.sliderSearch.empty()) {
-                FUCK::SetTooltip("Search body sliders");
+                FUCK::SetTooltip("$MFR_Body_SearchSliders"_T);
             }
 
             std::vector<std::string> categories;
@@ -798,7 +678,8 @@ namespace OS::BodyStudioUI {
                     }
                 }
                 if (!categoryMatches ||
-                    !OS::ui::FramedHeader(category.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+                    !FUCK::CollapsingHeader(category == "Other" ? "$MFR_Body_FamilyOther"_T : category.c_str(),
+                                            ImGuiTreeNodeFlags_DefaultOpen)) {
                     continue;
                 }
                 if (!FUCK::BeginTable(("slider_table_" + category).c_str(), 3,
@@ -807,9 +688,9 @@ namespace OS::BodyStudioUI {
                                           FUCK::TableFlags::kSizingStretchProp)) {
                     continue;
                 }
-                FUCK::TableSetupColumn("Name", FUCK::TableColumnFlags::kWidthStretch, 0.42f);
-                FUCK::TableSetupColumn("Value", FUCK::TableColumnFlags::kWidthStretch, 0.50f);
-                FUCK::TableSetupColumn("Reset", FUCK::TableColumnFlags::kWidthFixed,
+                FUCK::TableSetupColumn("##name", FUCK::TableColumnFlags::kWidthStretch, 0.42f);
+                FUCK::TableSetupColumn("##value", FUCK::TableColumnFlags::kWidthStretch, 0.50f);
+                FUCK::TableSetupColumn("##reset", FUCK::TableColumnFlags::kWidthFixed,
                                        OS::ui::FontSize() * 2.0f);
                 for (auto& slider : edit.sliders) {
                     if (slider.category != category ||
@@ -826,7 +707,7 @@ namespace OS::BodyStudioUI {
                     FUCK::AlignTextToFramePadding();
                     FUCK::TextUnformatted(slider.displayName.c_str());
                     if (FUCK::IsItemHovered()) {
-                        OS::ui::SetTooltipF("BodySlide slider: %s\nSmall %.1f / Big %.1f",
+                        OS::ui::SetTooltipF("$MFR_Body_SliderTip"_T,
                                             slider.name.c_str(), slider.smallValue,
                                             slider.bigValue);
                     }
@@ -845,7 +726,7 @@ namespace OS::BodyStudioUI {
                     }
                     FUCK::TableNextColumn();
                     const auto resetSlider =
-                        ChamferPanel::IconButton(Icons::Utf8(Icons::kTimes).c_str());
+                        OS::ui::Button(ICON_FA_XMARK);
                     if (resetSlider.clicked) {
                         Remember(edit);
                         if (g.endpoint != Endpoint::kBig) slider.smallValue = 0.0f;
@@ -853,7 +734,7 @@ namespace OS::BodyStudioUI {
                         Preview(a_actor, a_policy);
                     }
                     if (resetSlider.hovered) {
-                        FUCK::SetTooltip("Reset this slider");
+                        FUCK::SetTooltip("$MFR_Body_ResetSlider"_T);
                     }
                     FUCK::PopID();
                 }
@@ -862,11 +743,6 @@ namespace OS::BodyStudioUI {
             FUCK::EndChild();
         }
 
-        // ⚠ THE STEP ITSELF, LIFTED OUT OF THE BUTTON, so the keyboard chord and
-        // the click are one edit rather than two copies that drift (2026-08-18).
-        // Safe on an empty stack and with no draft open: the buttons are greyed
-        // in the first case and `g.edit` is null in the second, but a chord is
-        // gated by neither.
         void Undo(RE::Actor* a_actor, BodyStudioProof::ORefitPolicy a_policy) {
             if (g.undo.empty() || !g.edit) {
                 return;
@@ -892,60 +768,48 @@ namespace OS::BodyStudioUI {
             FUCK::Separator();
             const float footerLeft = FUCK::GetCursorPos().x;
             const float footerWidth = FUCK::GetContentRegionAvail().x;
-            // ⚠ FIRST ON THE BAR, AND IT IS EditorUI'S BUTTON. This page used to
-            // carry a Hide outfit checkbox stacked above the sliders, which is
-            // the "top part of bodies page" the user asked to be rid of on
-            // 2026-08-19: it wanted the one control on the bottom bar of every
-            // page. The bool and the drawing stay in EditorUI, so this page
-            // still does not own either.
             OS::EditorUI::DrawHideOutfitButton();
             FUCK::SameLine();
             const bool dirty = Dirty();
-            // ⚠ EVERY CONDITION IS PASSED AS WELL AS WRAPPED, down this whole
-            // footer. ImGui's disabling refuses the click but does not reach
-            // ChamferPanel's draw calls, so a button converted without its flag
-            // goes dead while still looking live. The three tooltips here are
-            // the disabled-state kind, and they keep working because the button
-            // reports hover with AllowWhenDisabled.
             const bool undoDisabled = g.undo.empty();
             FUCK::BeginDisabled(undoDisabled);
-            const auto undoBtn = ChamferPanel::IconButton(
-                Icons::Utf8(Icons::kUndo).c_str(), undoDisabled);
+            const auto undoBtn = OS::ui::Button(
+                ICON_FA_ARROW_ROTATE_LEFT, undoDisabled);
             FUCK::EndDisabled();
             if (undoBtn.clicked) {
                 Undo(a_actor, a_policy);
             }
             if (undoBtn.hovered) {
-                FUCK::SetTooltip("Undo body edit");
+                FUCK::SetTooltip("$MFR_Body_Undo"_T);
             }
             FUCK::SameLine();
             const bool redoDisabled = g.redo.empty();
             FUCK::BeginDisabled(redoDisabled);
-            const auto redoBtn = ChamferPanel::IconButton(
-                Icons::Utf8(Icons::kRedo).c_str(), redoDisabled);
+            const auto redoBtn = OS::ui::Button(
+                ICON_FA_ARROW_ROTATE_RIGHT, redoDisabled);
             FUCK::EndDisabled();
             if (redoBtn.clicked) {
                 Redo(a_actor, a_policy);
             }
             if (redoBtn.hovered) {
-                FUCK::SetTooltip("Redo body edit");
+                FUCK::SetTooltip("$MFR_Body_Redo"_T);
             }
             FUCK::SameLine();
             FUCK::BeginDisabled(!dirty);
-            const auto discardBtn = ChamferPanel::Button("Discard", 0.0f, !dirty);
+            const auto discardBtn = OS::ui::Button("$MFR_Shape_Discard"_T, !dirty);
             FUCK::EndDisabled();
             if (discardBtn.clicked) {
                 g.edit = g.saved;
                 g.undo.clear();
                 g.redo.clear();
                 RestoreSaved(a_actor, a_policy);
-                g.status = "Changes discarded.";
+                g.status = "$MFR_Body_StDiscarded"_T;
             }
             FUCK::SameLine();
             const bool commitDisabled = !g.edit || g.edit->name.empty();
             FUCK::BeginDisabled(commitDisabled);
-            const auto commitBtn = ChamferPanel::Button(
-                BodyStudioCommitLabel(g.sourceCustom), 0.0f, commitDisabled);
+            const auto commitBtn = OS::ui::Button(
+                g.sourceCustom ? "$MFR_Body_SaveChanges"_T : "$MFR_Body_CreateCustom"_T, commitDisabled);
             FUCK::EndDisabled();
             if (commitBtn.clicked && g.edit) {
                 std::string error;
@@ -954,48 +818,29 @@ namespace OS::BodyStudioUI {
                     g.sourceCustom = true;
                     g.emptyDraft = false;
                     g.emptySource.reset();
-                    g.status = "Custom preset saved.";
-                    EditorStyle::PlayUISound("UIMenuOK");
+                    g.status = "$MFR_Body_StSaved"_T;
                 } else {
-                    g.status = "Save failed: " + error;
+                    g.status = OS::ui::FormatF("$MFR_Body_StSaveFailed"_T, error.c_str());
                 }
             }
             FUCK::SameLine();
-            if (ChamferPanel::Button("Export XML").clicked) {
+            if (OS::ui::Button("$MFR_Body_ExportXml"_T).clicked) {
                 std::string error;
                 if (BodyPresetStore::GetSingleton().ExportBodySlideXml(
                         BuildChannel::BodySlideExportPath(), error)) {
-                    g.status = "BodySlide XML exported: " +
-                               BuildChannel::BodySlideExportPath().string();
+                    g.status = OS::ui::FormatF("$MFR_Body_StExported"_T, BuildChannel::BodySlideExportPath().string().c_str());
                 } else {
-                    g.status = "Export failed: " + error;
+                    g.status = OS::ui::FormatF("$MFR_Body_StExportFailed"_T, error.c_str());
                 }
             }
             if (g.edit && g.sourceCustom) {
                 FUCK::SameLine();
-                if (ChamferPanel::IconButton(Icons::Utf8(Icons::kTrash).c_str()).clicked) {
+                if (OS::ui::Button(ICON_FA_TRASH).clicked) {
                     g.pendingDeleteId = g.edit->id;
                     OS::ui::OpenModal("delete_body_preset");
                 }
             }
 
-            // ---- default body -------------------------------------------------
-            // ⚠ ON THE FOOTER ROW, NOT A ROW OF ITS OWN (user 2026-08-06: "where
-            // is the set as default button? i don't see it"). It was drawn after
-            // a Separator, which put it on the next line, and that line is below
-            // the pane's bottom edge and clipped away. This footer is a fixed
-            // strip and anything that has to be reachable belongs on it.
-            //
-            // ⚠ ONE BUTTON THAT CHANGES WHAT IT DOES, rather than a Set beside a
-            // Clear. Two buttons cost twice the width on a row that is already
-            // full, and only ever one of them applies: a preset either is this
-            // character's default or is not.
-            //
-            // ⚠ THE PRESET HAS TO EXIST ON DISK BEFORE IT CAN BE A DEFAULT. A
-            // default is stored as a REFERENCE (a custom preset's stable id, or
-            // an installed preset's name), so pointing one at an unsaved edit
-            // buffer would record an id that resolves to nothing on the next
-            // load and silently fall the character back to their baseline.
             if (a_actor) {
                 const bool hasCustom = g.edit && g.sourceCustom && !g.edit->id.empty();
                 const bool hasSource = g.edit && !g.edit->sourcePreset.empty();
@@ -1007,76 +852,35 @@ namespace OS::BodyStudioUI {
                 const bool canSet = !dirty && (hasCustom || hasSource);
 
                 FUCK::SameLine();
-                // ⚠⚠ ChamferPanel::Button, AND THE MARGIN IS WHY AS MUCH AS THE
-                // CORNER. This is the last control on its row, so it is the one
-                // that meets the panel's right edge, and FUCK::Button sizes
-                // itself as label plus 2 * (8 * scale) while never reading
-                // FramePadding - so it is wider than anything measuring it would
-                // predict and it ran out past the edge (user 2026-08-12, "set as
-                // default button in some rows can also not have padding").
-                // ChamferPanel's button measures by the formula everything else
-                // here uses, so the row can hold it.
-                //
-                // ⚠ THE CONDITION IS PASSED AS WELL AS WRAPPED. ImGui's
-                // disabling refuses the click but does not reach our draw calls,
-                // so without the flag this would go dead while still looking
-                // live. The tooltip below is the whole point of the disabled
-                // state here - it says what to do to enable it - and it keeps
-                // working because ChamferPanel::Button reports hover with
-                // AllowWhenDisabled.
-                // ⚠ A GLYPH NOW (user 2026-08-12, "set as default works and has
-                // decent padding, but this button should become a symbol
-                // actually"). The width fix above did its job and this is the
-                // next step rather than a replacement for it: a square button
-                // cannot run past an edge at all, whatever a translation does to
-                // the words. The thumbtack pair and the reason it is not a tick
-                // are recorded at Icons::kThumbtack; the two words move into the
-                // tooltip below, which is where the editor puts a label it has
-                // stopped drawing.
                 const bool defaultDisabled = !isDefault && !canSet;
                 FUCK::BeginDisabled(defaultDisabled);
-                const auto defaultBtn = ChamferPanel::IconButton(
-                    Icons::Utf8(isDefault ? Icons::kTimes : Icons::kThumbtack).c_str(),
+                const auto defaultBtn = OS::ui::Button(
+                    (isDefault ? ICON_FA_XMARK : ICON_FA_THUMBTACK),
                     defaultDisabled);
                 FUCK::EndDisabled();
                 if (defaultBtn.clicked) {
                     if (isDefault) {
                         OS::DefaultBody::Clear(a_actor);
-                        g.status = "Default body cleared; this character falls back to "
-                                   "their own body.";
+                        g.status = "$MFR_Body_StDefaultCleared"_T;
                     } else {
                         OS::DefaultBody::Set(a_actor, hasCustom ? "" : g.edit->sourcePreset,
                                              hasCustom ? g.edit->id : "");
-                        g.status = "Default body set for this character.";
+                        g.status = "$MFR_Body_StDefaultSet"_T;
                     }
                 }
                 if (defaultBtn.hovered) {
-                    // House rule: a tooltip never ends in a period, including
-                    // the multi-sentence ones. See CLAUDE.md.
-                    //
-                    // The name leads it now that the button is a glyph, the same
-                    // shape the dye row's resets and the two head part twins use.
-                    FUCK::SetTooltip(
-                        (std::string(isDefault ? "Clear default" : "Set as default") +
-                         "\n" +
-                         (isDefault ? "This is this character's default body. Clearing it "
-                                      "puts them back on the body they had before Fitting "
-                                      "Room touched them"
-                          : dirty   ? "Save your changes first. A default points at a saved "
-                                      "preset, so an unsaved edit has nothing to point at"
-                          : canSet  ? "Wear this whenever the outfit you have on does not "
-                                      "name a body of its own. It belongs to the character, "
-                                      "so it follows them across saves"
-                                    : "Save this preset first, or pick one to customize"))
-                            .c_str());
+                    FUCK::SetTooltip((std::string(isDefault ? "$MFR_ClearDefaultLook"_T : "$MFR_SetDefaultLook"_T) + "\n" +
+                                      (isDefault ? "$MFR_Body_DefaultClearTip"_T
+                                       : dirty   ? "$MFR_Body_DefaultUnsavedTip"_T
+                                       : canSet  ? "$MFR_Body_DefaultSetTip"_T
+                                                 : "$MFR_Body_DefaultNoneTip"_T))
+                                         .c_str());
                 }
             }
             if (OS::ui::BeginModal("delete_body_preset")) {
-                FUCK::TextWrapped("Delete this custom body preset? Its file goes with it.");
-                // Centred like every other confirm box; see the outfit delete
-                // modal for why the three delete boxes were the ones missing it.
-                OS::ui::CentreTwoButtons("Delete", "Cancel");
-                if (ChamferPanel::Button("Delete").clicked) {
+                FUCK::TextWrapped("$MFR_Body_DeleteConfirm"_T);
+                OS::ui::CentreTwoButtons("$MFR_Delete"_T, "$MFR_Cancel"_T);
+                if (OS::ui::Button("$MFR_Delete"_T).clicked) {
                     std::string error;
                     if (BodyPresetStore::GetSingleton().Delete(g.pendingDeleteId, error)) {
                         const auto source = g.edit ? g.edit->sourcePreset : std::string{};
@@ -1088,23 +892,23 @@ namespace OS::BodyStudioUI {
                         g.sourceCustom = false;
                         g.emptyDraft = false;
                         g.emptySource.reset();
-                        g.status = "Custom preset deleted.";
+                        g.status = "$MFR_Body_StDeleted"_T;
                     } else {
-                        g.status = "Delete failed: " + error;
+                        g.status = OS::ui::FormatF("$MFR_Body_StDeleteFailed"_T, error.c_str());
                     }
                     g.pendingDeleteId.clear();
                     FUCK::CloseCurrentPopup();
                 }
                 FUCK::SameLine();
-                if (ChamferPanel::Button("Cancel").clicked) {
+                if (OS::ui::Button("$MFR_Cancel"_T).clicked) {
                     g.pendingDeleteId.clear();
                     FUCK::CloseCurrentPopup();
                 }
                 FUCK::EndPopup();
             }
-            const char* status = dirty ? "Unsaved Changes"
-                               : g.edit && g.sourceCustom ? "Custom preset saved"
-                                                         : "Select or create a custom preset";
+            const char* status = dirty                      ? "$MFR_Unsaved"_T
+                               : g.edit && g.sourceCustom ? "$MFR_Body_StatusSaved"_T
+                                                          : "$MFR_Body_StatusNone"_T;
             if (!a_narrow) {
                 FUCK::SameLine();
             } else {
@@ -1168,11 +972,8 @@ namespace OS::BodyStudioUI {
         const bool narrow = BodyStudioLayout::UseCompact(
             FUCK::GetInputDevice() == FUCK::InputDevice::kGamepad,
             FUCK::GetContentRegionAvail().x, OS::ui::FontSize());
-        const float footerH = FUCK::GetFrameHeightWithSpacing() +
-                              OS::ui::ItemSpacing().y * 2.0f +
-                              OS::ui::FramePadding().y * 2.0f +
-                              std::max(2.0f, FUCK::GetResolutionScale() * 2.0f) +
-                              (narrow ? FUCK::GetFrameHeightWithSpacing() : 0.0f);
+        static OS::ui::FooterFit s_footer;
+        const float              footerH = s_footer.Height();
         const float bodyH = std::max(1.0f, FUCK::GetContentRegionAvail().y - footerH);
 
         if (narrow) {
@@ -1206,11 +1007,10 @@ namespace OS::BodyStudioUI {
                        catalog->sliderMaximum, false);
             FUCK::EndChild();
         }
+        s_footer.Pin();
         DrawTransactionBar(a_actor, a_policy, narrow);
+        s_footer.Fit();
 
-        // The keyboard's half of the bar above, through the same two functions
-        // the buttons call. After the bar and outside both panes, matching where
-        // the outfit page resolves its own.
         switch (OS::ui::UndoRedo::Poll()) {
             case OS::ui::UndoRedo::Action::kNone:
                 break;
@@ -1229,5 +1029,4 @@ namespace OS::BodyStudioUI {
             if (FUCK::IsItemHovered()) OS::ui::SetTooltipF("%s", proof.message.c_str());
         }
     }
-
 }  // namespace OS::BodyStudioUI

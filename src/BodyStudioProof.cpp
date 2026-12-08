@@ -7,7 +7,6 @@
 #include "RaceMenuMorphApi.h"
 #include "Settings.h"
 
-#include <filesystem>
 #include <functional>
 #include <mutex>
 #include <unordered_map>
@@ -16,7 +15,6 @@
 #include <vector>
 
 namespace OS::BodyStudioProof {
-
     namespace {
         struct ActorToken {
             RE::ActorHandle handle;
@@ -108,10 +106,9 @@ namespace OS::BodyStudioProof {
                       const ActiveCustom& a_state,
                       const RaceMenuMorphApi::ApplyResult& a_result,
                       int a_resolvedORefit) {
-            spdlog::info(
-                "Body Studio proof: transition={} actor='{}' family={} sourceSet='{}' "
-                "sliders={} actorWeight={:.1f} RaceMenu=v{} key='{}' valuesSet={} "
-                "refresh={} actor3D={} ORefitResolved={} ORefitApplied={}.",
+            spdlog::debug(
+                "Body Studio proof: transition={} actor='{}' family={} sourceSet='{}' sliders={} actorWeight={:.1f} "
+                "RaceMenu=v{} key='{}' valuesSet={} refresh={} actor3D={} ORefitResolved={} ORefitApplied={}",
                 a_transition, ActorName(a_actor),
                 BodyFamilyName(a_state.preset.family),
                 a_state.preset.sourceSet, a_state.preset.sliders.size(), WeightOf(a_actor),
@@ -160,9 +157,6 @@ namespace OS::BodyStudioProof {
                            " [" + BodyFamilyName(a_state.preset.family) + "]";
             }
             LogApply(a_transition, actor, a_state, applied, orefit);
-            // Round sixteen: the doubled-silhouette census, at the ownership
-            // boundary only. A slider drag re-enters here already owned and
-            // must not print thirty lines per gesture.
             if (!alreadyOwned) {
                 RaceMenuMorphApi::LogKeyCensus(actor, "custom-boundary");
             }
@@ -185,9 +179,6 @@ namespace OS::BodyStudioProof {
                 return;
             }
             QueueGameTask([states = std::move(a_states), transition = std::string(a_transition)]() mutable {
-                // OutfitSession's equipment refresh schedules its body pass one
-                // task later. Schedule ours from this task so the custom key is
-                // the final owner after that nested standard pass.
                 QueueGameTask([states = std::move(states), transition = std::move(transition)] {
                     for (auto state : states) {
                         ApplyCustomNow(std::move(state), transition.c_str());
@@ -204,14 +195,6 @@ namespace OS::BodyStudioProof {
     }
 
     void ForgetSession() {
-        // ⚠⚠ THE OWNERSHIP LATCH IS PER CHARACTER AND g_active IS PER PROCESS,
-        // and round eighteen watched the gap: the switched save's custom apply
-        // latched the player's FormID, the user loaded the ORIGINAL save, and
-        // its apply printed "custom->custom-preview" - alreadyOwned - so it
-        // skipped the baseline capture AND the OBody handoff on a character
-        // that never handed anything off. Same class as DyeStats::Forget and
-        // cleared at the same messages. Pending gestures go with it: they hold
-        // tokens minted against the save being left behind.
         std::scoped_lock l(g_lock);
         g_active.clear();
         g_pending.clear();
@@ -251,10 +234,9 @@ namespace OS::BodyStudioProof {
                 g_status = accepted ? "Installed OBody reference active."
                                     : "OBody rejected the installed reference preset.";
             }
-            spdlog::info(
-                "Body Studio proof: transition=custom-or-baseline->installed actor='{}' "
-                "preset='{}' accepted={} ownedKeyCleared={} clearRefresh={} "
-                "ORefitResolved={} ORefitApplied={}.",
+            spdlog::debug(
+                "Body Studio proof: transition=custom-or-baseline->installed actor='{}' preset='{}' accepted={} "
+                "ownedKeyCleared={} clearRefresh={} ORefitResolved={} ORefitApplied={}",
                 ActorName(actor), name, accepted, !RaceMenuMorphApi::HasOwned(actor),
                 clear.refreshed, orefit, ObodyApi::ORefitApplied(actor));
         });
@@ -333,9 +315,9 @@ namespace OS::BodyStudioProof {
                 g_status = accepted ? "Captured baseline restored."
                                     : "OBody rejected the captured baseline restore.";
             }
-            spdlog::info(
-                "Body Studio proof: transition=custom-or-installed->baseline actor='{}' "
-                "baseline='{}' accepted={} ownedKeyCleared={} refresh={}.",
+            spdlog::debug(
+                "Body Studio proof: transition=custom-or-installed->baseline actor='{}' baseline='{}' accepted={} "
+                "ownedKeyCleared={} refresh={}",
                 ActorName(actor), baseline.preset.empty() ? "(none)" : baseline.preset,
                 accepted, !RaceMenuMorphApi::HasOwned(actor), clear.refreshed);
         });
@@ -403,5 +385,4 @@ namespace OS::BodyStudioProof {
             QueueReassertAfterRefresh(std::move(states), "obody-ready->custom-reassert");
         }
     }
-
 }  // namespace OS::BodyStudioProof

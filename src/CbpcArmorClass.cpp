@@ -9,30 +9,19 @@
 #include <atomic>
 
 namespace OS::CbpcArmorClass {
-
     namespace {
-
         inline constexpr std::uint32_t kChestBit = 2;  // biped slot 32
         inline constexpr const char*   kProfile  = "FittingRoom";
 
-        // -1 = never pushed; CBPC starts every actor un-interpolated, so the
-        // first evaluation only dispatches if it wants something above zero.
         int              g_lastPercent{ -1 };
         std::atomic_bool g_assertQueued{ false };
         std::atomic<Support> g_support{ Support::kUnknown };
 
-        // What a shown chest piece is worth right now. ⚠ CLAMPED AGAIN HERE rather
-        // than trusted from Settings: this is the last frame before the number
-        // reaches another mod's script, and the settings panel is not the only
-        // writer of that field.
         [[nodiscard]] int WantedPercent() {
             const int v = Settings::GetSingleton().cbpcBouncePercent;
             return v < 0 ? 0 : (v > 100 ? 100 : v);
         }
 
-        // Does the active outfit SHOW something on the chest? A styled piece
-        // or a hide both mean the worn armor is not what the player sees;
-        // passthrough and no-outfit mean it is.
         bool ShownChestOwnsTheRead(RE::Actor* a_player) {
             const auto outfit =
                 OutfitSession::GetSingleton().ActiveOutfitFor(a_player);
@@ -44,8 +33,6 @@ namespace OS::CbpcArmorClass {
             case SlotEntry::Kind::kHide:
                 return true;
             case SlotEntry::Kind::kStyle:
-                // A style that no longer resolves renders nothing new, so the
-                // worn piece keeps the read.
                 return StyleRef::Resolve(entry.style) != nullptr;
             default:
                 return false;
@@ -74,12 +61,6 @@ namespace OS::CbpcArmorClass {
             auto* const args = RE::MakeFunctionArguments(
                 static_cast<RE::Actor*>(a_actor), RE::BSFixedString(kProfile),
                 static_cast<std::int32_t>(a_percentage));
-            // ⚠⚠ NEVER vm->DispatchStaticCall DIRECTLY HERE. This exact line
-            // crashed every player who had a cbpcPluginScript.pex without the
-            // CBPC build that carries ApplyBounceInterpolation, on every
-            // slot 32 outfit and on nothing else, in 1.1.2 and 1.1.3. The
-            // reason the engine cannot be trusted with the question is at
-            // VmCall.h.
             const bool ok = VmCall::Static(
                 vm, "CBPCPluginScript", "ApplyBounceInterpolation", args, cb);
             spdlog::info(
@@ -88,9 +69,6 @@ namespace OS::CbpcArmorClass {
                 kProfile, a_percentage,
                 ok ? "dispatched" : "REFUSED (CBPC absent or too old)",
                 a_percentage > 0 ? "owns" : "hands back");
-            // ⚠ THE REFUSAL IS THE ONLY HONEST SIGNAL WE GET. CBPC exposes no
-            // version query, so "the VM had no such script" is what tells the
-            // settings panel to grey the slider and say why.
             g_support.store(ok ? Support::kPresent : Support::kAbsent,
                             std::memory_order_relaxed);
         }
@@ -118,7 +96,6 @@ namespace OS::CbpcArmorClass {
             }
         };
         EquipSink g_equipSink;
-
     }  // namespace
 
     Support SupportState() { return g_support.load(std::memory_order_relaxed); }
@@ -128,9 +105,7 @@ namespace OS::CbpcArmorClass {
             holder->AddEventSink<RE::TESEquipEvent>(&g_equipSink);
         }
         spdlog::info(
-            "CbpcArmorClass: equip sink registered - while an outfit shows a "
-            "chest piece, ApplyBounceInterpolation('{}') overrides the worn "
-            "armor's amplitude class per-actor.",
+            "CbpcArmorClass: equip sink registered, so an outfit's chest piece sets the bounce class ('{}')",
             kProfile);
     }
 
@@ -164,5 +139,4 @@ namespace OS::CbpcArmorClass {
             DispatchInterpolation(player, want);
         }
     }
-
 }  // namespace OS::CbpcArmorClass

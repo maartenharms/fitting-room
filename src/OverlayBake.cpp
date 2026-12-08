@@ -1,4 +1,5 @@
 #include "OverlayBake.h"
+#include "BuildChannel.h"  // where the sidecars live
 #include "GpuAccess.h"
 #include "RendererData.h"
 
@@ -23,35 +24,18 @@
 #include <vector>
 
 namespace OS::OverlayBake {
-
     namespace {
-
         using Microsoft::WRL::ComPtr;
         using RendererData = OS::RendererData;  // the SDK-typed mirror, RendererData.h
 
         // ---- limits ---------------------------------------------------------
 
-        // The transient's longest side. A drag is judged at screen scale on a
-        // character a few hundred pixels tall; 1024 is sharper than that and
-        // sixteen times cheaper than a 4096 dispatch on the integrated graphics
-        // that can least afford a hitch per frame.
         constexpr std::uint32_t kTransientCapPx = 1024;
 
-        // How many presents a source may take to come up with a live renderer
-        // texture before its request is dropped with a log line. Loading is
-        // synchronous in every measurement so far; this is the "not now" DyeTexture
-        // gives an unloaded source, bounded.
         constexpr int kSourceRetries = 300;
 
-        // The probe waits this many presents so skee's deferred SetNodeProperties
-        // and the engine's texture load have both landed. About two seconds.
         constexpr int kProbePresents = 120;
 
-        // ---- the shaders ------------------------------------------------------
-        //
-        // ⚠⚠ THE MAPPING IS OverlayTransform::ToSource WRITTEN IN HLSL, and the
-        // tests on that header are what hold the two together. Change one and
-        // change the other and bump kBakeVersion.
         constexpr char kBakeShader[] = R"(
 Texture2D<float4> Src : register(t0);
 SamplerState      Samp : register(s0);
@@ -99,9 +83,6 @@ void main(uint3 id : SV_DispatchThreadID)
 }
 )";
 
-        // The alpha centroid of a source, on a 64x64 lattice at the level where
-        // the source is about that size. One group, 64 threads, each summing an
-        // 8x8 patch, reduced through groupshared into three floats.
         constexpr char kCentroidShader[] = R"(
 Texture2D<float4> Src : register(t0);
 SamplerState      Samp : register(s0);
@@ -247,7 +228,7 @@ void main(uint3 gid : SV_GroupThreadID, uint gi : SV_GroupIndex)
                 return false;
             }
             g_gpu.ok = true;
-            spdlog::info("OverlayBake: shaders compiled.");
+            spdlog::debug("OverlayBake: shaders compiled.");
             return true;
         }
 
@@ -320,7 +301,7 @@ void main(uint3 gid : SV_GroupThreadID, uint gi : SV_GroupIndex)
             if (res) { res->Release(); }
             if (!identity) {
                 s.refused = true;
-                spdlog::error("OverlayBake: LAYOUT CONTROL FAILED on '{}'; refused.", a_path);
+                spdlog::error("OverlayBake: layout control failed on '{}'; refused.", a_path);
                 return false;
             }
             D3D11_TEXTURE2D_DESC sd{};
@@ -330,10 +311,6 @@ void main(uint3 gid : SV_GroupThreadID, uint gi : SV_GroupIndex)
                 spdlog::warn("OverlayBake: '{}' is not a plain 2D texture; refused.", a_path);
                 return false;
             }
-            // ⚠ A PLACEHOLDER-SIZED SOURCE IS REFUSED, NOT BAKED. A missing file
-            // resolves to the engine's stand-in with a clean log; baking it would
-            // write a file of nothing and hand it to skee as art. Real overlay art
-            // is never this small.
             if (sd.Width < 16 || sd.Height < 16) {
                 s.refused = true;
                 spdlog::warn("OverlayBake: '{}' resolved to a {}x{} texture, which is the "
@@ -357,7 +334,7 @@ void main(uint3 gid : SV_GroupThreadID, uint gi : SV_GroupIndex)
             s.mips   = sd.MipLevels;
             s.srgb   = IsSrgb(sd.Format);
             s.ready  = true;
-            spdlog::info("OverlayBake: source '{}' {}x{} mips={} srgb={} fmt={}.", a_path,
+            spdlog::debug("OverlayBake: source '{}' {}x{} mips={} srgb={} fmt={}.", a_path,
                          s.width, s.height, s.mips, s.srgb, static_cast<int>(sd.Format));
             return true;
         }
@@ -371,9 +348,6 @@ void main(uint3 gid : SV_GroupThreadID, uint gi : SV_GroupIndex)
             }
         }
 
-        // Measures the alpha centroid once per source. Maps a 12-byte staging
-        // buffer, which stalls on the GPU for the one dispatch just issued: once
-        // per source, never per frame.
         void MeasurePivot(ID3D11DeviceContext* a_ctx, Source& a_s, const std::string& a_path) {
             if (a_s.pivotDone) {
                 return;
@@ -413,7 +387,7 @@ void main(uint3 gid : SV_GroupThreadID, uint gi : SV_GroupIndex)
                 }
                 a_ctx->Unmap(g_gpu.centroidStaging.Get(), 0);
             }
-            spdlog::info("OverlayBake: '{}' pivot ({:.3f}, {:.3f}) at lod {:.0f}.", a_path,
+            spdlog::debug("OverlayBake: '{}' pivot ({:.3f}, {:.3f}) at lod {:.0f}.", a_path,
                          a_s.pivotU, a_s.pivotV, lod);
         }
 
@@ -508,11 +482,6 @@ void main(uint3 gid : SV_GroupThreadID, uint gi : SV_GroupIndex)
 
         // ---- the transient ---------------------------------------------------
 
-        // Forges an NiSourceTexture over our RendererData, DyeTexture's way: a
-        // byte copy of a live one of the same class, with only the fields whose
-        // meaning is established overridden. See DyeTexture::Forge for why each
-        // line is what it is; this is that function for a texture this module
-        // keeps for the process.
         RE::NiSourceTexture* Forge(const RE::NiSourceTexture* a_model, RendererData* a_rd,
                                    const std::string& a_name) {
             void* const mem = RE::malloc(sizeof(RE::NiSourceTexture));
@@ -545,9 +514,7 @@ void main(uint3 gid : SV_GroupThreadID, uint gi : SV_GroupIndex)
             return std::to_string(a_actor.native_handle()) + "|" + a_node;
         }
 
-        // Puts a_tex on the [Ovl] node's material, on the game thread. The
-        // exact write skee's NIOVTaskUpdateTexture makes for key 9, on a
-        // material that is this clone's alone (see the header).
+        // Puts a_tex on the [Ovl] node's material, on the game thread
         void AssignOnGameThread(RE::ActorHandle a_actor, const std::string& a_node,
                                 RE::NiPointer<RE::NiSourceTexture> a_tex) {
             auto* task = SKSE::GetTaskInterface();
@@ -615,12 +582,18 @@ void main(uint3 gid : SV_GroupThreadID, uint gi : SV_GroupIndex)
 
         // ---- disk -----------------------------------------------------------
 
+        // The baked images stay under textures, as the game and RaceMenu load an overlay only from there
         std::filesystem::path BakedRoot() {
             return std::filesystem::path{ "Data" } / "textures" / "FittingRoom" / "baked";
         }
 
         std::filesystem::path StemPath(const std::string& a_stem, const char* a_ext) {
             return BakedRoot() / (a_stem + a_ext);
+        }
+
+        // Each one's sidecar, which only Fitting Room reads, with the rest of its data
+        std::filesystem::path SidecarPath(const std::string& a_stem) {
+            return BuildChannel::DataPath("BakedOverlays") / (a_stem + ".txt");
         }
 
         void RunOnGameThread(std::function<void()> a_fn) {
@@ -706,8 +679,8 @@ void main(uint3 gid : SV_GroupThreadID, uint gi : SV_GroupIndex)
             for (const auto& stem : plan) {
                 std::error_code re;
                 std::filesystem::remove(StemPath(stem, ".dds"), re);
-                std::filesystem::remove(StemPath(stem, ".txt"), re);
-                spdlog::info("OverlayBake: evicted baked overlay '{}' (folder over {} MiB).",
+                std::filesystem::remove(SidecarPath(stem), re);
+                spdlog::debug("OverlayBake: evicted baked overlay '{}' (folder over {} MiB).",
                              stem, budgetMiB);
             }
             if (!plan.empty()) {
@@ -724,7 +697,8 @@ void main(uint3 gid : SV_GroupThreadID, uint gi : SV_GroupIndex)
             std::error_code ec;
             std::filesystem::create_directories(BakedRoot(), ec);
             const auto ddsPath = StemPath(a_req.stem, ".dds");
-            const auto txtPath = StemPath(a_req.stem, ".txt");
+            const auto txtPath = SidecarPath(a_req.stem);
+            std::filesystem::create_directories(txtPath.parent_path(), ec);
             bool       ok      = false;
             {
                 std::ofstream out(ddsPath, std::ios::binary | std::ios::trunc);
@@ -751,8 +725,9 @@ void main(uint3 gid : SV_GroupThreadID, uint gi : SV_GroupIndex)
                                 std::chrono::steady_clock::now() - t0)
                                 .count();
             if (ok) {
-                spdlog::info("OverlayBake: wrote '{}' {}x{} mips={} srgb={} {:.1f} MiB in {:.0f} ms "
-                             "from '{}' offset=({:.3f},{:.3f}) scale={:.3f} rot={:.1f}.",
+                spdlog::debug(
+                    "OverlayBake: wrote '{}' {}x{} mips={} srgb={} {:.1f} MiB in {:.0f} ms from '{}' "
+                    "offset=({:.3f},{:.3f}) scale={:.3f} rot={:.1f}",
                              ddsPath.string(), a_w, a_h, a_mips, a_srgb,
                              static_cast<double>(a_bytes.size()) / (1024.0 * 1024.0), ms,
                              a_req.source, a_req.t.offsetX, a_req.t.offsetY, a_req.t.scale,
@@ -788,14 +763,14 @@ void main(uint3 gid : SV_GroupThreadID, uint gi : SV_GroupIndex)
                                                   .get())
                                         : nullptr;
                 if (!prop || !prop->material) {
-                    spdlog::warn("OverlayBake: PROBE '{}' found no lit geometry by that name.",
+                    spdlog::warn("OverlayBake: probe '{}' found no lit geometry by that name.",
                                  p.node);
                     return;
                 }
                 auto* const mat = static_cast<RE::BSLightingShaderMaterialBase*>(prop->material);
                 auto* const tex = mat->diffuseTexture.get();
                 if (!tex) {
-                    spdlog::warn("OverlayBake: PROBE '{}' material has NO diffuse texture.", p.node);
+                    spdlog::warn("OverlayBake: probe '{}' material has NO diffuse texture.", p.node);
                     return;
                 }
                 auto* const rd = reinterpret_cast<RendererData*>(tex->rendererTexture);
@@ -804,11 +779,6 @@ void main(uint3 gid : SV_GroupThreadID, uint gi : SV_GroupIndex)
                     rd->texture->GetDesc(&sd);
                 }
                 const std::string name = tex->name.c_str() ? tex->name.c_str() : "";
-                // The engine names a texture by the path it was asked for. skee
-                // asks with the override path; a match on the tail is a load of
-                // OUR file, and the size says whether it was the file or the
-                // placeholder that answered. The transient's own name means a
-                // drag was live when this ran (OverlayTransform::ProbeVerdict).
                 const auto verdict = OverlayTransform::ProbeVerdict(p.expected, name, sd.Width,
                                                                     sd.Height);
                 const char* text = "";
@@ -828,12 +798,11 @@ void main(uint3 gid : SV_GroupThreadID, uint gi : SV_GroupIndex)
                         text = "MISMATCH: skee has not applied the path (or applied another)";
                         break;
                 }
-                spdlog::info("OverlayBake: PROBE '{}' diffuse='{}' {}x{} fmt={} expected='{}' -> {}",
+                spdlog::debug("OverlayBake: probe '{}' diffuse='{}' {}x{} fmt={} expected='{}' -> {}",
                              p.node, name, sd.Width, sd.Height, static_cast<int>(sd.Format),
                              p.expected, text);
             });
         }
-
     }  // namespace
 
     // ---- public -----------------------------------------------------------
@@ -863,7 +832,7 @@ void main(uint3 gid : SV_GroupThreadID, uint gi : SV_GroupIndex)
         if (stem.empty()) {
             return out;
         }
-        std::ifstream in(StemPath(stem, ".txt"), std::ios::binary);
+        std::ifstream in(SidecarPath(stem), std::ios::binary);
         if (!in) {
             return out;
         }
@@ -880,12 +849,6 @@ void main(uint3 gid : SV_GroupThreadID, uint gi : SV_GroupIndex)
         const auto stem = OverlayTransform::FileStem(a_source, a_t);
         std::error_code ec;
         const auto      dds = StemPath(stem, ".dds");
-        // ⚠ A FILE THE WORKER IS STILL WRITING EXISTS AND IS NOT READY. The
-        // bytes go straight to the destination (no temp and rename under MO2),
-        // so exists() turns true at the first byte; a caller told "ready" then
-        // would hand skee a half file, and the engine caches the placeholder
-        // it substitutes under that path. An in-flight stem queues instead and
-        // Pump finds the finished file once the worker is done.
         bool inFlight = false;
         {
             std::scoped_lock lock{ g_lock };
@@ -1028,8 +991,6 @@ void main(uint3 gid : SV_GroupThreadID, uint gi : SV_GroupIndex)
                                    tr.target.height != fit.height || tr.target.srgb != src->srgb;
                 bool ok = true;
                 if (fresh) {
-                    // A new object; the previous one, if any, is kept for the
-                    // process (see the header) and simply stops being written.
                     Transient made;
                     ok = MakeTarget(device, fit.width, fit.height, src->srgb, made.target);
                     if (ok) {
@@ -1050,9 +1011,7 @@ void main(uint3 gid : SV_GroupThreadID, uint gi : SV_GroupIndex)
                         } else {
                             made.tex = RE::NiPointer<RE::NiSourceTexture>(forged);
                             made.source = preview.source;
-                            // ⚠ THE OLD TRANSIENT IS LEAKED ON PURPOSE. Its texture
-                            // may still be on the material until skee repaints, and
-                            // a forged NiSourceTexture must never reach refcount 0.
+                            // The old transient is leaked on purpose
                             if (tr.tex) {
                                 (void)new RE::NiPointer<RE::NiSourceTexture>(tr.tex);
                             }
@@ -1072,9 +1031,6 @@ void main(uint3 gid : SV_GroupThreadID, uint gi : SV_GroupIndex)
 
         // ---- the commit -----------------------------------------------------
         if (haveCommit) {
-            // A request queued while the same stem was on the worker finds its
-            // file here once the worker is done; a second bake of it would be a
-            // second copy of the same bytes.
             {
                 std::error_code ec;
                 if (std::filesystem::exists(StemPath(commit.stem, ".dds"), ec)) {
@@ -1118,7 +1074,7 @@ void main(uint3 gid : SV_GroupThreadID, uint gi : SV_GroupIndex)
             const auto ms = std::chrono::duration<double, std::milli>(
                                 std::chrono::steady_clock::now() - t0)
                                 .count();
-            spdlog::info("OverlayBake: baked '{}' {}x{} mips={} (source {}x{}, cap {}) in {:.1f} ms; "
+            spdlog::debug("OverlayBake: baked '{}' {}x{} mips={} (source {}x{}, cap {}) in {:.1f} ms; "
                          "writing {}.",
                          commit.source, target.width, target.height, target.mips, src->width,
                          src->height, cap, ms, commit.stem);
@@ -1126,15 +1082,6 @@ void main(uint3 gid : SV_GroupThreadID, uint gi : SV_GroupIndex)
                 std::scoped_lock lock{ g_lock };
                 g_commitInFlight.insert(commit.stem);
             }
-            // ⚠⚠ GUARDED, AND THE IN-FLIGHT MARK IS A DESTRUCTOR'S JOB. An
-            // exception escaping a std::thread's function is std::terminate,
-            // which is a fail-fast with no crash log (WorkerGuard.h has the
-            // whole story). WriteOnWorker erases its own stem from
-            // g_commitInFlight near its end, so a throw before that line would
-            // leave the stem marked in flight for the rest of the session and
-            // every later bake of that overlay would be refused as already
-            // running. Clearing it from a destructor covers the throwing path
-            // and costs one redundant erase on the normal one.
             std::thread(
                 [](CommitReq a_req, std::vector<std::uint8_t> a_bytes, std::uint32_t a_w,
                    std::uint32_t a_h, std::uint32_t a_mips, bool a_srgb) {
@@ -1155,5 +1102,4 @@ void main(uint3 gid : SV_GroupThreadID, uint gi : SV_GroupIndex)
                 .detach();
         }
     }
-
 }  // namespace OS::OverlayBake

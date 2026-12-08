@@ -10,23 +10,15 @@
 #include <filesystem>
 #include <map>
 #include <mutex>
-#include <set>
 #include <system_error>
 #include <thread>
 #include <unordered_set>
 #include <utility>
 
-// ⚠ EXPLICIT, because the PCH does not reach here. SkinApi.cpp calls
-// CreateFileW without this include only because SkinApi.h pulls the engine
-// headers that carry it; this file includes none of those and the compiler said
-// so. WIN32_LEAN_AND_MEAN and NOMINMAX are set on the command line by
-// CMakeLists, so there is no header ordering to get wrong.
 #include <Windows.h>
 
 namespace OS::SkinRivals {
-
     namespace {
-
         std::atomic<std::uint64_t>                   g_generation{ 0 };
         std::atomic<int>                             g_active{ 0 };
         std::atomic<std::shared_ptr<const Snapshot>> g_snapshot{
@@ -34,28 +26,13 @@ namespace OS::SkinRivals {
         };
 
         std::mutex                      g_linkedLock;
-        // ⚠⚠ THE COUNT, NOT JUST THE NAME, and the difference is a whole
-        // failure shape. A mod fully linked in an EARLIER session and a mod that
-        // gained files ten minutes ago are one entry in a set and two entirely
-        // different things on screen: the second is HALF VISIBLE, because the pack
-        // is in the virtual tree from last launch and the files added since are
-        // not. FIELD 2026-08-26: the body swapped and the face did not, on packs
-        // whose head files were linked twelve minutes into the session.
-        std::map<std::string, std::size_t> g_linked;  // lower mod -> links MADE here
+        std::map<std::string, std::size_t> g_linked;  // lower mod -> links made here
 
-        // The skins folder as something CreateFile can open. SkinPlan::kSkinsDir
-        // is "FittingRoom\skins\" in the form an override wants; this is the
-        // same folder in the form a handle wants.
         [[nodiscard]] std::string SkinsDirReal() {
             std::string virt{ SkinPlan::kSkinsDir };
             while (!virt.empty() && (virt.back() == '\\' || virt.back() == '/')) {
                 virt.pop_back();
             }
-            // ⚠ RESOLVED, NOT NAMED. Whichever mod supplies this folder is where
-            // links belong, and on this rig that is the base "Fitting Room" mod
-            // that redeploy keeps enabled below every branch slot. Asking the
-            // handle means the feature follows the install instead of carrying a
-            // mod name it would eventually be wrong about.
             return SkinApi::RealPathOf(SkinApi::OpenablePath("textures\\" + virt), true);
         }
 
@@ -115,24 +92,15 @@ namespace OS::SkinRivals {
                 }
             }
 
-            // ⚠⚠ THE INPUTS, SPELLED OUT, AND THE 2026-08-26 FIELD ROUND IS
-            // WHY. The first build logged only counts, so when five installed
-            // UBE skins failed to appear the log could not say whether their
-            // shared path was never collected or was collected and probed to
-            // nothing. An absent line is a reading only if the path was built
-            // to speak, and this one was not.
             for (const auto& name : winnerNames) {
-                spdlog::info("SkinRivals: winner '{}' supplies part of this skin, so it is "
+                spdlog::debug("SkinRivals: winner '{}' supplies part of this skin, so it is "
                              "not offered as a rival.",
                              name);
             }
             for (const auto& rel : relatives) {
-                spdlog::info("SkinRivals: matching against '{}'.", rel);
+                spdlog::debug("SkinRivals: matching against '{}'.", rel);
             }
 
-            // ⛔ THE ONE PATH THAT DECIDES WHAT COUNTS AS A SKIN. A mod that
-            // does not replace the texture the body's own diffuse slot reads is
-            // not a skin, whatever else it happens to supply.
             std::string keyRelative;
             if (!a_bodyDiffuse.empty()) {
                 const auto real =
@@ -143,18 +111,13 @@ namespace OS::SkinRivals {
                 }
             }
 
-            // ⚠⚠ THIS MOD'S OWN FOLDER IS NOT A RIVAL. Linking a skin puts hard
-            // links under whichever mod supplies textures\FittingRoom\skins,
-            // so after one link that mod carries the body diffuse and the scan
-            // would offer Fitting Room as a skin to import into itself. The
-            // field saw exactly that card.
             std::string ownMod;
             if (const auto skins = SkinsDirReal(); !skins.empty()) {
                 ownMod = SkinPlan::Lower(SkinImport::OwnerOf(skins).mod);
             }
 
             if (snap.modsRoot.empty()) {
-                // ⚠ THE HONEST ANSWER, not an empty list. Vortex, a manual
+                // The honest answer, not an empty list. Vortex, a manual
                 // install, or a character whose skin is entirely in archives.
                 snap.diagnostic =
                     "no mods folder above this character's skin textures (" +
@@ -181,21 +144,12 @@ namespace OS::SkinRivals {
                 snap.modsRoot.clear();  // Usable() has to say so
                 return snap;
             }
-            // ⚠⚠ TWO KEYS, NOT ONE, AND THE SECOND IS THE OTHER SEX'S BODY
-            // DIFFUSE. See SkinPlan::SexSiblingOf for the field case: a skin
-            // whose futa half ships as a SEPARATE mod carries only
-            // malebody_1_d.dds, which is a body diffuse of this character and
-            // was thrown away for not being the one the body itself reads.
-            // ⚠ Empty when the anchor's name carries no sex, and an empty key
-            // matches nothing, so a body named neither way behaves as before.
             const auto keySibling = SkinPlan::SexSiblingOf(keyRelative);
             if (keySibling.empty()) {
-                spdlog::info("SkinRivals: a mod counts as a skin only if it carries '{}'.",
+                spdlog::debug("SkinRivals: a mod counts as a skin only if it carries '{}'.",
                              keyRelative);
             } else {
-                spdlog::info("SkinRivals: a mod counts as a skin if it carries '{}' or the "
-                             "other sex's body diffuse '{}'. A skin that ships its futa "
-                             "half as a separate mod carries only the second.",
+                spdlog::debug("SkinRivals: a mod counts as a skin if it has '{}' or the other sex's body diffuse '{}'",
                              keyRelative, keySibling);
             }
 
@@ -209,30 +163,6 @@ namespace OS::SkinRivals {
                 }
                 ++looked;
                 const auto name = entry.path().filename().string();
-                // ⛔ NO WINNER EXCLUSION HERE, AND THE FIELD IS WHY (2026-08-26:
-                // "there are so many skins we are missing the list"). This used
-                // to drop any mod that owned even ONE of the paths above, which
-                // sounds right and is badly wrong on a real load order: ten UBE
-                // skins ship overlapping but different file sets, so several of
-                // them win a file or two and were dropped WHOLE, taking the
-                // other two dozen files they were competing for with them.
-                // '[LRO] SKIN v3 final' ships four files; winning those four
-                // erased it from the list entirely.
-                //
-                // ⚠ THE ONE THAT MUST NOT APPEAR TWICE IS THE BASE SKIN'S OWN
-                // MOD, and the page is where that is known: the Base Skin card
-                // is named from SkinApi::Fit's defaultName. Filtering it here
-                // would mean this file guessing which of several winners the
-                // card ended up named after.
-                // ⚠ ONE STAT BEFORE TWENTY-SIX. Most installed mods ship no
-                // textures at all, and probing every skin path inside each of
-                // them is a hundred thousand filesystem calls for an answer a
-                // single directory test settles.
-                //
-                // ⚠⚠ IT IS ALSO A MEASUREMENT. If this count comes back absurdly
-                // low on a load order this size, the probe itself is what is
-                // wrong rather than the mods, and the counts below would have
-                // hidden that behind an honest-looking zero.
                 std::error_code texEc;
                 if (!std::filesystem::exists(entry.path() / "textures", texEc) || texEc) {
                     continue;
@@ -260,12 +190,6 @@ namespace OS::SkinRivals {
                 if (!rival.relatives.empty()) {
                     ++carriedSome;
                 }
-                // ⛔ EVERY SHARED FILE COMES ALONG, but only a mod that replaces
-                // a BODY DIFFUSE is offered. Linking a skin should bring its
-                // whole set, and a mod that shares one cubemap is not a skin.
-                // ⚠ "a" rather than "the" since the sibling key: a mod carrying
-                // only the other sex's body diffuse is a partial skin, which
-                // Fits() already says is still a pack.
                 if (carriesBody) {
                     snap.rivals.push_back(std::move(rival));
                 }
@@ -289,7 +213,6 @@ namespace OS::SkinRivals {
             snap.diagnostic += ".";
             return snap;
         }
-
     }  // namespace
 
     void RequestScan(std::vector<std::string> a_virtualPaths, std::string a_bodyDiffuse) {
@@ -297,42 +220,21 @@ namespace OS::SkinRivals {
         g_active.fetch_add(1, std::memory_order_acq_rel);
         std::thread([requested, paths = std::move(a_virtualPaths),
                      body = std::move(a_bodyDiffuse)]() {
-          // ⚠ THE ACTIVE COUNT IS A DESTRUCTOR'S JOB NOW. Scanning() feeds this
-          // page's spinner, so a worker that left early without decrementing
-          // would leave it loading for the rest of the session.
           struct ActiveGuard {
               ~ActiveGuard() { g_active.fetch_sub(1, std::memory_order_acq_rel); }
           } activeGuard;
           WorkerGuard::Run("SkinRivals", [&] {
             auto next       = ScanNow(paths, body);
             next.generation = requested;
-            spdlog::info("SkinRivals: {}", next.diagnostic);
+            spdlog::debug("SkinRivals: {}", next.diagnostic);
             for (const auto& rival : next.rivals) {
-                spdlog::info("SkinRivals:   '{}' carries {} of this character's skin file(s).",
+                spdlog::debug("SkinRivals:   '{}' carries {} of this character's skin file(s).",
                              rival.mod, rival.relatives.size());
             }
-            // Only the newest request may publish, or a slower earlier scan
-            // replaces the one the page is already showing.
             if (g_generation.load(std::memory_order_acquire) == requested) {
                 g_snapshot.store(std::make_shared<const Snapshot>(std::move(next)),
                                  std::memory_order_release);
 
-                // ⚠⚠ LINKED WITHOUT BEING ASKED, AND THE FIELD ASKED FOR THAT
-                // (user 2026-08-26: "the click to link is annoying, we should
-                // just have a symbol ... and we link automatically"). There was
-                // never a decision behind the click: every rival on the grid is
-                // a skin the player installed and wants to try, the link costs
-                // no disk because it is a hard link, and it is undone by
-                // deleting one folder.
-                //
-                // ⛔ SAFE ONLY BECAUSE THE FILTER IS NARROW NOW. The first cut
-                // offered any mod sharing any texture path, and auto-linking
-                // THAT would have poured cubemaps and hairlines into the skins
-                // folder unasked. Nothing here may loosen without this being
-                // reconsidered.
-                //
-                // ⚠ AFTER THE PUBLISH, because Link reads the published
-                // snapshot to find the mod's file list.
                 const auto published = Get();
                 if (published) {
                     std::size_t linked = 0;
@@ -346,7 +248,7 @@ namespace OS::SkinRivals {
                         }
                     }
                     if (linked != 0) {
-                        spdlog::info("SkinRivals: linked {} skin(s) automatically. They "
+                        spdlog::debug("SkinRivals: linked {} skin(s) automatically. They "
                                      "appear after the next restart, not before it.",
                                      linked);
                     }
@@ -431,16 +333,12 @@ namespace OS::SkinRivals {
         }
         {
             std::scoped_lock l(g_linkedLock);
-            // ⚠ ACCUMULATED, NEVER ASSIGNED. A second Link for the same mod finds
-            // every file already there and would reset the count to zero, erasing
-            // the restart the first call earned.
             g_linked[SkinPlan::Lower(rival->mod)] += made;
         }
-        spdlog::info("SkinRivals: linked '{}': {} new hard link(s), {} already there, out of "
-                     "{} file(s). ⚠ usvfs built its tree at launch, so this skin appears "
-                     "after the next restart and not before it.",
+        spdlog::debug(
+            "SkinRivals: linked '{}': {} new hard link(s), {} already there, of {} file(s). It appears after the next "
+            "restart",
                      rival->mod, made, already, rival->relatives.size());
         return made + already;
     }
-
 }  // namespace OS::SkinRivals

@@ -6,14 +6,12 @@
 #include <json/json.h>
 
 #include <algorithm>
-#include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <optional>
 #include <unordered_map>
 
 namespace OS::DefaultLook {
-
     namespace {
         const auto kFile = BuildChannel::DataPath("default-looks.json");
 
@@ -24,8 +22,6 @@ namespace OS::DefaultLook {
         std::mutex                             g_mutex;
         std::unordered_map<std::string, Entry> g_map;  // guarded by g_mutex
 
-        // "Plugin.esp|0008F0", the same key text DefaultBody writes, so the two
-        // files can be read side by side by hand.
         [[nodiscard]] std::string KeyText(const NpcKey& a_key) {
             char buf[16]{};
             std::snprintf(buf, sizeof(buf), "%06X", a_key.localFormID);
@@ -79,7 +75,6 @@ namespace OS::DefaultLook {
             }
             return out;
         }
-
     }  // namespace
 
     const char* PartName(Part a_part) {
@@ -94,7 +89,7 @@ namespace OS::DefaultLook {
 
     std::size_t ImportLegacyFile() {
         std::scoped_lock l(g_mutex);
-        // ⚠ DOES NOT CLEAR. The caller has already reset the map for this load
+        // Does not clear. The caller has already reset the map for this load
         // and a clear here would be a second writer of that decision.
         std::ifstream f{ kFile };
         if (!f) {
@@ -104,9 +99,6 @@ namespace OS::DefaultLook {
         Json::String            errs;
         Json::CharReaderBuilder b;
         if (!Json::parseFromStream(b, f, &root, &errs) || !root.isObject()) {
-            // ⚠ REFUSED WHOLE, NOT PARTIALLY, as DefaultBody explains: a
-            // half-read map is written straight back out by the next Set and
-            // takes the unread half with it.
             spdlog::error("DefaultLook: '{}' is not readable JSON ({}); leaving it alone.",
                           kFile.string(), errs);
             return 0;
@@ -125,16 +117,13 @@ namespace OS::DefaultLook {
             e.hair  = ReadKey(node, "hair");
             e.eyes  = ReadKey(node, "eyes");
             e.brows = ReadKey(node, "brows");
-            // The retired file predates facial hair, so this is always empty
-            // in practice. Read anyway: FieldName already spells the key, and
-            // a hand-edited file naming one should not be silently ignored.
             e.facialHair = ReadKey(node, "facialHair");
             if (!e.Empty()) {
                 g_map.emplace(key, std::move(e));
             }
         }
         spdlog::info("DefaultLook: imported {} character(s) from the retired '{}'. They "
-                     "belong to THIS save from now on.",
+                     "belong to this save from now on.",
                      g_map.size(), kFile.string());
         return g_map.size();
     }
@@ -154,17 +143,10 @@ namespace OS::DefaultLook {
             row.browsId   = e.brows.localFormID;
             row.facialMod = e.facialHair.modName;
             row.facialId  = e.facialHair.localFormID;
-            // ⚠ THE FLAG IS WRITTEN, NOT DERIVED FROM THE RGB. Black is a
-            // colour a player picks on purpose, so an encoder that inferred
-            // "no default" from a cleared triple would delete it on save.
             row.hairTintSet = e.hairTint.set;
             row.hairTintR   = e.hairTint.r;
             row.hairTintG   = e.hairTint.g;
             row.hairTintB   = e.hairTint.b;
-            // ⚠ SORTED BY SLOT ON THE WAY OUT, for the reason the rows
-            // themselves are sorted below: the list's order comes from the
-            // order the player happened to pin things in, and unsorted bytes
-            // make every save differ from the last for no reason at all.
             row.customHeadParts.reserve(e.customHeadParts.size());
             for (const auto& part : e.customHeadParts) {
                 row.customHeadParts.push_back(DefaultLookSlotRecord{
@@ -176,9 +158,6 @@ namespace OS::DefaultLook {
                       });
             rows.push_back(std::move(row));
         }
-        // Sorted so the bytes are stable across runs: g_map is unordered, and
-        // an unstable order would make every save differ from the last for no
-        // reason at all.
         std::sort(rows.begin(), rows.end(),
                   [](const DefaultLookRecord& a, const DefaultLookRecord& b) {
                       return a.modAndId < b.modAndId;
@@ -197,23 +176,14 @@ namespace OS::DefaultLook {
             // Empty on a v1 record, which is exactly right: a save written
             // before facial hair names none.
             e.facialHair = StyleRefKey{ row.facialMod, row.facialId };
-            // Cleared on a v1 or v2 record, which is exactly right: a save
-            // written before this names no default colour, and a cleared tint
-            // is the leave-their-own-colour-alone value.
             e.hairTint.set = row.hairTintSet;
             e.hairTint.r   = row.hairTintR;
             e.hairTint.g   = row.hairTintG;
             e.hairTint.b   = row.hairTintB;
-            // Empty on anything older than v4, which is exactly right: a save
-            // written before pinned slots names none. ⚠ THROUGH THE SETTER,
-            // so the one-entry-per-slot rule holds even if a hand-made record
-            // names a slot twice.
             for (const auto& part : row.customHeadParts) {
                 e.SetCustomHeadPart(part.slot,
                                     StyleRefKey{ part.mod, part.id });
             }
-            // ⚠ AN EMPTY ENTRY IS DROPPED, the same rule Set() follows. Kept, it
-            // would answer Has() true for a look that names nothing.
             if (!e.Empty() && !row.modAndId.empty()) {
                 g_map.emplace(row.modAndId, std::move(e));
             }
@@ -255,15 +225,9 @@ namespace OS::DefaultLook {
             if (auto* field = Field(entry, a_part)) {
                 *field = a_key;
             }
-            // ⚠ AN ENTRY THAT HAS LOST ITS LAST PART IS ERASED, not left behind
-            // empty. An empty entry would be written to the file, read back at
-            // startup as a character with a default, and answer Has() true for
-            // a look that names nothing.
             if (entry.Empty()) {
                 g_map.erase(*key);
             }
-            // ⚠ NO WRITE HERE ANY MORE. The co-save owns this map: the next
-            // game save carries it through 'DFLK'. See the header.
         }
         if (a_key.Empty()) {
             spdlog::info("DefaultLook: '{}' default {} cleared.", *key, PartName(a_part));
@@ -292,9 +256,6 @@ namespace OS::DefaultLook {
             std::scoped_lock l(g_mutex);
             auto&            entry = g_map[*key];
             entry.SetCustomHeadPart(a_slot, a_key);
-            // ⚠ THE SAME ERASE THE FOUR KINDS GET. An entry whose last pin has
-            // gone would otherwise be written out and read back as a character
-            // with a default that names nothing.
             if (entry.Empty()) {
                 g_map.erase(*key);
             }
@@ -324,10 +285,6 @@ namespace OS::DefaultLook {
             std::scoped_lock l(g_mutex);
             auto&            entry = g_map[*key];
             entry.hairTint         = a_tint;
-            // ⚠ THE SAME ERASE Set() DOES, and for the same reason: an entry
-            // that has lost its last member would be written to the co-save,
-            // read back as a character who has a default, and answer Has()
-            // true for a look that names nothing.
             if (entry.Empty()) {
                 g_map.erase(*key);
             }
@@ -339,5 +296,4 @@ namespace OS::DefaultLook {
                          a_tint.r, a_tint.g, a_tint.b);
         }
     }
-
 }  // namespace OS::DefaultLook

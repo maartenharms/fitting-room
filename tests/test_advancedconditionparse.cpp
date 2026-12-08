@@ -1,10 +1,3 @@
-// Pure-logic tests for the Advanced-condition clause tokenizer/shape-checker.
-// No engine, no RE:: types - see AdvancedConditionParse.h's banner for what
-// this layer does and does not check. Advanced conditions are parameterless
-// only (AdvancedCondition.cpp's file banner has the reason); whether a
-// function name is real and condition-usable needs RE::SCRIPT_FUNCTION and
-// lives in AdvancedCondition.cpp instead, untestable offline and therefore
-// NOT covered here.
 #include "AdvancedConditionParse.h"
 
 #include <cstdio>
@@ -61,9 +54,6 @@ int main() {
     }
 
     {  // TryParseFormParam refuses the shape rather than guess: no '|', an
-       // empty mod name, an empty id, and - deliberately - a missing "0x"
-       // prefix (see the header comment: decimal-vs-hex ambiguity is a
-       // refusal, not a silent guess)
         CHECK(!TryParseFormParam("Skyrim.esm"));
         CHECK(!TryParseFormParam("|0x14"));
         CHECK(!TryParseFormParam("Skyrim.esm|"));
@@ -104,20 +94,12 @@ int main() {
     }
 
     {  // A clause naming a parameter is refused outright, never accepted -
-       // this is the review-mandated fix: a form-shaped token would
-       // otherwise resolve to SOME live TESForm* regardless of whether it is
-       // the FormType the real function wants, which is silent type
-       // confusion, not a parse error. The refusal message names what was
-       // found, which is the behaviour the review asked to keep pinned.
         error.clear();
         CHECK(!Parse("GetDistance Skyrim.esm|0x14 <= 256", error));
         CHECK(error.find("GetDistance") != std::string::npos);
         CHECK(error.find("Skyrim.esm|0x14") != std::string::npos);
         CHECK(error.find("parameter") != std::string::npos);
 
-        // Same refusal regardless of the parameter's shape - an int-shaped
-        // parameter, or a garbage token that is neither, must not be
-        // accepted just because it happens not to look like a form.
         error.clear();
         CHECK(!Parse("SomeFn 5 == 1", error));
         CHECK(error.find("parameter") != std::string::npos);
@@ -126,8 +108,6 @@ int main() {
         CHECK(!Parse("SomeFn nonsense == 1", error));
         CHECK(error.find("parameter") != std::string::npos);
 
-        // Two parameters (mixing a form and an int token) - still refused,
-        // still names the first one.
         error.clear();
         CHECK(!Parse("SomeFn A.esp|0x10 5 == 1", error));
         CHECK(error.find("A.esp|0x10") != std::string::npos);
@@ -156,11 +136,6 @@ int main() {
     }
 
     {  // A token missing the "0x" prefix ("Skyrim.esm|20") does not parse as
-       // a form reference (TryParseFormParam requires the prefix) or as a
-       // plain integer (it still contains '.' and '|') - but the clause is
-       // refused anyway, for the same "no parameters" reason as every other
-       // parameter shape above, not specifically because of the missing
-       // prefix.
         error.clear();
         CHECK(!Parse("GetDistance Skyrim.esm|20 <= 256", error));
         CHECK(error.find("parameter") != std::string::npos);

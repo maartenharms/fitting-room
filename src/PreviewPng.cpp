@@ -7,15 +7,9 @@
 #include <system_error>
 
 namespace OS::PreviewPng {
-
     namespace {
         using Microsoft::WRL::ComPtr;
 
-        // COM on the render thread: the game (and FUCK's own WIC use) has
-        // almost certainly initialised it, and RPC_E_CHANGED_MODE means
-        // exactly "already initialised under the other threading model",
-        // which is fine, WIC works under either. Never CoUninitialize for
-        // the CHANGED_MODE case, so no uninit here at all.
         bool EnsureCom() {
             const HRESULT hr = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
             return SUCCEEDED(hr) || hr == RPC_E_CHANGED_MODE;
@@ -31,37 +25,10 @@ namespace OS::PreviewPng {
             return false;
         }
         if (!EnsureCom()) {
-            spdlog::warn("PreviewPng: COM would not initialise, no PNG written.");
+            spdlog::warn("PreviewPng: com would not initialise, no png written.");
             return false;
         }
 
-        // ⚠⚠ WRITTEN STRAIGHT TO THE DESTINATION, AND THE .tmp SIBLING IS GONE
-        // WITH THE RENAME THAT FOLLOWED IT. Field CTD 2026-08-16, switching the
-        // editor to male and opening the eyes page:
-        //     EXCEPTION_ACCESS_VIOLATION at usvfs_x64.dll+0051BAB
-        //     ?hook_MoveFileExW@usvfs@@YAHPEB_W0K@Z, lock xadd [rbx],esi
-        //     FittingRoom.dll -> PreviewPng::WriteRgba (this line)
-        //                     -> PreviewCache::BuildOne -> Drain
-        // The fault is a locked increment on a rotten pointer INSIDE Mod
-        // Organizer's MoveFileExW hook, reached from the rename this function
-        // used to do. Our cache root is under the virtualised Data tree, so
-        // both the source and the destination are rerouted by that hook, and a
-        // card rebuild renames once per card: a sex switch invalidates the whole
-        // head-part list and fires hundreds of them back to back, off the render
-        // thread, while the game's own threads are doing their own file work.
-        //
-        // ⚠ THE ATOMICITY IT BOUGHT IS REPLACED RATHER THAN DROPPED. A torn PNG
-        // can now only happen if the process dies mid-write, and the caller
-        // loads every card back through FUCK immediately after this returns and
-        // marks a file it cannot decode as failed, so the next session rebuilds
-        // it instead of serving it. That is a self-healing rare case against a
-        // crash we have now seen in the field.
-        //
-        // ⚠ THE OTHER RENAMES IN THIS REPO ARE LEFT ALONE ON PURPOSE. The
-        // manifest, the outfit library and the rule seed each rename ONCE per
-        // save rather than once per card, and a torn manifest costs a rebuild
-        // rather than a wrong picture. If the same crash ever appears on one of
-        // those stacks, this note is the precedent.
         std::error_code ec;
         std::filesystem::create_directories(a_dest.parent_path(), ec);
 
@@ -69,12 +36,11 @@ namespace OS::PreviewPng {
         ComPtr<IWICStream>            stream;
         ComPtr<IWICBitmapEncoder>     encoder;
         ComPtr<IWICBitmapFrameEncode> frame;
-        // ⚠ ONE EXIT FOR EVERY FAILURE PAST THE OPEN, because the destination
-        // IS the working file now. Every one of these paths used to be able to
-        // return with the target half written; the temp file made that
-        // somebody else's problem and there is no temp file any more.
+        // As UTF-8, as string() throws on a name the system's code page can't hold
+        const auto u8   = a_dest.u8string();
+        const auto name = std::string{ u8.begin(), u8.end() };
         const auto abandon = [&](const char* a_why) {
-            spdlog::warn("PreviewPng: {} for '{}'.", a_why, a_dest.string());
+            spdlog::warn("PreviewPng: {} for '{}'.", a_why, name);
             frame.Reset();
             encoder.Reset();
             stream.Reset();
@@ -86,12 +52,12 @@ namespace OS::PreviewPng {
         if (FAILED(::CoCreateInstance(CLSID_WICImagingFactory, nullptr,
                                       CLSCTX_INPROC_SERVER,
                                       IID_PPV_ARGS(factory.GetAddressOf())))) {
-            spdlog::warn("PreviewPng: no WIC factory.");
+            spdlog::warn("PreviewPng: no wic factory.");
             return false;
         }
         if (FAILED(factory->CreateStream(stream.GetAddressOf())) ||
             FAILED(stream->InitializeFromFilename(a_dest.c_str(), GENERIC_WRITE))) {
-            spdlog::warn("PreviewPng: could not open '{}'.", a_dest.string());
+            spdlog::warn("PreviewPng: could not open '{}'.", name);
             return false;
         }
         if (FAILED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr,
@@ -103,10 +69,6 @@ namespace OS::PreviewPng {
             return abandon("encoder setup failed");
         }
 
-        // ⚠ SetPixelFormat IS IN-OUT AND CAN SUBSTITUTE. Ask for BGRA, then
-        // CHECK THE RETURNED GUID rather than the HRESULT alone: a
-        // substituted format written as if it were BGRA is a corrupted image
-        // with a clean log. The spec prices this hazard by name.
         WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
         if (FAILED(frame->SetPixelFormat(&fmt)) ||
             !IsEqualGUID(fmt, GUID_WICPixelFormat32bppBGRA)) {
@@ -127,14 +89,9 @@ namespace OS::PreviewPng {
             FAILED(frame->Commit()) || FAILED(encoder->Commit())) {
             return abandon("encode failed");
         }
-        // The frame and encoder each hold their own stream reference; the file
-        // handle stays open until all three are gone, and the caller loads this
-        // file back the moment we return. Release in reverse construction order
-        // so the handle is closed before that read.
         frame.Reset();
         encoder.Reset();
         stream.Reset();
         return true;
     }
-
 }  // namespace OS::PreviewPng

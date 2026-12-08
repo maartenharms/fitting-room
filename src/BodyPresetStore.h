@@ -11,7 +11,6 @@
 #include <vector>
 
 namespace OS {
-
     class BodyPresetStore {
     public:
         static BodyPresetStore& GetSingleton();
@@ -44,5 +43,4 @@ namespace OS {
         std::unordered_map<std::string, std::filesystem::path> paths_;
         std::size_t rejected_{ 0 };
     };
-
 }  // namespace OS

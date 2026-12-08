@@ -3,16 +3,7 @@
 #include "PreviewGrid.h"
 #include "TextureLoad.h"
 
-// The capture side of OS-192: forms to plain TextureSwapEntry data, on the
-// main thread, where the entry lists are built (a preview build must never
-// walk the form graph, the grid's standing rule). The gate lives here so a
-// runtime without the BSShaderTextureSet ids captures NOTHING: no swap in
-// any key, none in any render, the two halves consistent in failure too.
 namespace OS::PreviewSwapCapture {
-
-    // The gate is TextureLoad's, which owns the one REL surface of loading by
-    // path (BSShaderTextureSet creation, SE 99886 / AE 107172, IdOk first).
-    // Kept as a name here so the capture side keeps reading as it did.
     [[nodiscard]] inline bool LoaderOk() {
         static const bool ok = [] {
             const bool present = OS::TextureLoad::LoaderOk();
@@ -38,9 +29,7 @@ namespace OS::PreviewSwapCapture {
         }
     }
 
-    // A model's MODS list as plain data. Entries with index -1 or no set
-    // are dropped, which is the engine's own table-build rule
-    // (docs/superpowers/research/re_verify/ae_swap_applier.c).
+    // A model's mods list as plain data
     [[nodiscard]] inline std::vector<PreviewGrid::TextureSwapEntry> FromModel(
         const RE::TESModelTextureSwap& a_model) {
         std::vector<PreviewGrid::TextureSwapEntry> out;
@@ -76,5 +65,4 @@ namespace OS::PreviewSwapCapture {
         out.push_back(std::move(e));
         return out;
     }
-
 }  // namespace OS::PreviewSwapCapture

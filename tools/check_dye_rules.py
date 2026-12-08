@@ -43,8 +43,8 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DYES = os.path.join(ROOT, "dist", "SKSE", "Plugins", "FittingRoom", "Dyes")
-RULES = os.path.join(ROOT, "dist", "SKSE", "Plugins", "FittingRoom", "Unlocks")
+DYES = os.path.join(ROOT, "dist", "FUCKs", "Fitting Room", "Dyes")
+RULES = os.path.join(ROOT, "dist", "FUCKs", "Fitting Room", "Unlocks")
 # make_form_index.py builds this by reading the game's own masters, so it is the
 # only thing on this machine that can tell a real editor id from an invented
 # one. Absent is not a failure: a checkout without it skips CHECK M and says so.

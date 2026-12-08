@@ -1,4 +1,4 @@
-// Pure-logic tests for discovered head-part SLOTS (HeadPartSlotPlan.h). No
+// Pure-logic tests for discovered head-part slots (HeadPartSlotPlan.h). No
 // engine, no RE:: types - just the decisions the discovery loop reduces to.
 //
 // The cases that carry this file are the label ladder's refusals. A slot has no
@@ -34,14 +34,14 @@ namespace {
         CHECK(!IsCustomType(4));  // kFacialHair
         CHECK(!IsCustomType(6));  // kEyebrows, the last named one
         CHECK(IsCustomType(7));   // kTotal, the first number nobody named
-        // The three MEASURED on this rig 2026-08-13.
+        // The three measured on this rig.
         CHECK(IsCustomType(32));   // NK_HornSlider.esp
         CHECK(IsCustomType(106));  // ED Horns RMIntegration.esp
         CHECK(IsCustomType(110));  // ChooeyDintEarsEdit.esp
     }
 
     void TestLabelPrefersTheTranslation() {
-        // The two MEASURED files, both holding exactly one key.
+        // The two measured files, both holding exactly one key.
         CHECK(LabelFor(106, "ED Horns", "ED Horns RMIntegration.esp") == "ED Horns");
         CHECK(LabelFor(110, "Chooey's Dint Ears Edit", "ChooeyDintEarsEdit.esp") ==
               "Chooey's Dint Ears Edit");
@@ -52,7 +52,7 @@ namespace {
         // what the player sees in their mod manager, so it is a real answer
         // rather than a placeholder.
         CHECK(LabelFor(32, "", "NK_HornSlider.esp") == "NK_HornSlider");
-        // Only the LAST dot is the extension. A plugin with a dotted name keeps
+        // Only the last dot is the extension. A plugin with a dotted name keeps
         // the rest of it.
         CHECK(LabelFor(32, "", "My.Horns.esp") == "My.Horns");
         // An extensionless name is not truncated to nothing.
@@ -69,7 +69,7 @@ namespace {
     }
 
     void TestSoleTranslationValue() {
-        // The MEASURED shape: one key, a tab, the value.
+        // The measured shape: one key, a tab, the value.
         CHECK(SoleTranslationValue("$PRMI_EDHorns\tED Horns") == "ED Horns");
         // A trailing newline is ordinary and is not a second line.
         CHECK(SoleTranslationValue("$PRMI_EDHorns\tED Horns\n") == "ED Horns");
@@ -86,7 +86,7 @@ namespace {
     }
 
     void TestSoleTranslationValueRefusesAmbiguity() {
-        // ⚠ THE CASE THE WHOLE LADDER TURNS ON. Two keys cannot say which slot
+        // The case the whole ladder turns on. Two keys cannot say which slot
         // either one names, so the file is refused rather than guessed at, and
         // the plugin stem answers instead.
         CHECK(SoleTranslationValue("$a\tHorns\n$b\tEars").empty());
@@ -102,9 +102,9 @@ namespace {
     }
 
     void TestSortIsByTypeNumber() {
-        // ⚠ BY NUMBER, NOT BY LABEL. The type is the only thing about a slot
-        // that is stable across sessions; sorting by label moves the row under
-        // the player's cursor when a mod is renamed or a translation is added.
+        // By number, not by label. The type is the only thing about a slot that
+        // is stable across sessions; sorting by label moves the row under the
+        // player's cursor when a mod is renamed or a translation is added.
         std::vector<Slot> slots{
             { 110, 11, "ChooeyDintEarsEdit.esp", "Chooey's Dint Ears Edit" },
             { 32, 357, "NK_HornSlider.esp", "NK_HornSlider" },

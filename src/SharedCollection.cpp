@@ -13,17 +13,11 @@
 #include <system_error>
 
 namespace OS::SharedCollection {
-
     namespace {
         [[nodiscard]] std::filesystem::path FilePath() {
             return BuildChannel::DataPath(kFileName);
         }
 
-        // ⚠ A BOUND ON WHAT WE WILL READ INTO MEMORY, derived rather than
-        // picked, SharedDyeUnlocks' rule. Collection's own decode caps at
-        // 100'000 entries and a key is at most a plugin name plus seven bytes,
-        // so a legitimate file cannot pass about 5 MB. Eight is comfortably
-        // clear of that and still cannot make us allocate without limit.
         constexpr std::uintmax_t kMaxFileBytes = 8ull * 1024ull * 1024ull;
 
         // Main thread only: the sync at load, at save and on the setting's
@@ -40,7 +34,7 @@ namespace OS::SharedCollection {
     bool ParseKeyText(std::string_view a_text, StyleRefKey& a_out) {
         const auto bar = a_text.rfind('|');
         // rfind, not find: a plugin name may legally contain a bar on some
-        // filesystems and the id never can, so the LAST one is the separator.
+        // filesystems and the id never can, so the last one is the separator.
         if (bar == std::string_view::npos || bar == 0 || bar + 1 >= a_text.size()) {
             return false;
         }
@@ -49,10 +43,6 @@ namespace OS::SharedCollection {
         const auto* first = hex.data();
         const auto* last  = hex.data() + hex.size();
         const auto  res   = std::from_chars(first, last, id, 16);
-        // ⚠ THE WHOLE TAIL HAS TO BE THE NUMBER. from_chars stops at the first
-        // byte it cannot use and reports success for the prefix, so "0008F0xy"
-        // would parse as 0x0008F0 and resolve to a real form that is not the
-        // one the file named.
         if (res.ec != std::errc{} || res.ptr != last) {
             return false;
         }
@@ -63,9 +53,6 @@ namespace OS::SharedCollection {
 
     std::string EncodeSharedLooks(const std::set<std::string>& a_ids) {
         Json::Value root(Json::objectValue);
-        // A player who opens this file should be able to tell what it is and
-        // what it deliberately does not hold. It is rewritten on every sync and
-        // nothing reads it back, so it costs a line and cannot drift.
         root["_readme"] =
             "Looks found by any character, shared across saves. Which pieces a "
             "character has SEEN is not here and never will be: an inherited "
@@ -143,10 +130,6 @@ namespace OS::SharedCollection {
     }
 
     bool Save(const std::set<std::string>& a_ids) {
-        // ⚠ THE LATCH IS THE POINT, SharedDyeUnlocks' argument unchanged: one
-        // unreadable load followed by one autosave would delete every look
-        // every character ever found, on exactly the data we know we could not
-        // parse.
         if (g_unreadable) {
             return false;
         }
@@ -170,13 +153,10 @@ namespace OS::SharedCollection {
     bool Forget() {
         std::error_code ec;
         std::filesystem::remove(FilePath(), ec);
-        // remove() answers false for "it was not there", which is a success
-        // here, so the verdict comes off the disk rather than the return value.
         const bool gone = !std::filesystem::exists(FilePath(), ec);
         if (gone) {
             g_unreadable = false;
         }
         return gone;
     }
-
 }  // namespace OS::SharedCollection

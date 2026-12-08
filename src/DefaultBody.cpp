@@ -6,19 +6,14 @@
 #include <json/json.h>
 
 #include <algorithm>
-#include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <unordered_map>
 
 namespace OS::DefaultBody {
-
     namespace {
         const auto kFile = BuildChannel::DataPath("default-bodies.json");
 
-        // A corrupt or hand-mangled count should not be able to make us
-        // allocate without bound, the same guard kMaxNpcAssignments applies to
-        // the co-save side.
         constexpr std::size_t kMaxEntries = 4096;
 
         std::mutex                                  g_mutex;
@@ -42,12 +37,11 @@ namespace OS::DefaultBody {
             }
             return KeyText(*key);
         }
-
     }  // namespace
 
     std::size_t ImportLegacyFile() {
         std::scoped_lock l(g_mutex);
-        // ⚠ DOES NOT CLEAR; the caller already reset the map for this load.
+        // Does not clear; the caller already reset the map for this load.
         std::ifstream f{ kFile };
         if (!f) {
             return 0;  // the ordinary case now: no legacy file to take over
@@ -56,9 +50,6 @@ namespace OS::DefaultBody {
         Json::String errs;
         Json::CharReaderBuilder b;
         if (!Json::parseFromStream(b, f, &root, &errs) || !root.isObject()) {
-            // ⚠ REFUSED WHOLE, NOT PARTIALLY. A half-read map would be written
-            // straight back out by the next Set and would take the unread
-            // half with it.
             spdlog::error("DefaultBody: '{}' is not readable JSON ({}); leaving it alone.",
                           kFile.string(), errs);
             return 0;
@@ -81,7 +72,7 @@ namespace OS::DefaultBody {
             }
         }
         spdlog::info("DefaultBody: imported {} character(s) from the retired '{}'. They "
-                     "belong to THIS save from now on.",
+                     "belong to this save from now on.",
                      g_map.size(), kFile.string());
         return g_map.size();
     }
@@ -93,8 +84,6 @@ namespace OS::DefaultBody {
         for (const auto& [key, e] : g_map) {
             rows.push_back(DefaultBodyRecord{ key, e.installed, e.customId });
         }
-        // Sorted for the reason DefaultLook::Snapshot gives: g_map is unordered
-        // and unstable bytes would make every save differ for no reason.
         std::sort(rows.begin(), rows.end(),
                   [](const DefaultBodyRecord& a, const DefaultBodyRecord& b) {
                       return a.modAndId < b.modAndId;
@@ -152,8 +141,6 @@ namespace OS::DefaultBody {
         {
             std::scoped_lock l(g_mutex);
             g_map[*key] = e;
-            // ⚠ NO WRITE HERE ANY MORE. The co-save owns this map through
-            // 'DFBD'; see DefaultLook.h for why it stopped being a file.
         }
         spdlog::info("DefaultBody: '{}' default body set to '{}'.", *key,
                      e.customId.empty() ? e.installed : e.customId);
@@ -166,10 +153,7 @@ namespace OS::DefaultBody {
         }
         std::scoped_lock l(g_mutex);
         if (g_map.erase(*key)) {
-            // ⚠ NO WRITE HERE ANY MORE. The co-save owns this map through
-            // 'DFBD'; see DefaultLook.h for why it stopped being a file.
             spdlog::info("DefaultBody: '{}' default body cleared.", *key);
         }
     }
-
 }  // namespace OS::DefaultBody

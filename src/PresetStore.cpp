@@ -10,7 +10,6 @@
 #include <set>
 
 namespace OS {
-
     namespace {
         const auto kPresetsDir = BuildChannel::DataPath("Presets");
         const auto kExportsDir = BuildChannel::DataPath("Exports");
@@ -57,7 +56,7 @@ namespace OS {
 
                 if (const auto size = std::filesystem::file_size(path, ec);
                     !ec && size > kMaxPresetBytes) {
-                    spdlog::warn("PresetStore: SKIP '{}': {} bytes (cap {}).", file, size,
+                    spdlog::warn("PresetStore: skip '{}': {} bytes (cap {}).", file, size,
                                  kMaxPresetBytes);
                     ++skipped;
                     continue;
@@ -68,7 +67,7 @@ namespace OS {
                 Json::CharReaderBuilder rb;
                 std::string             errs;
                 if (!in || !Json::parseFromStream(rb, in, &root, &errs)) {
-                    spdlog::warn("PresetStore: SKIP '{}': not valid JSON ({}).", file,
+                    spdlog::warn("PresetStore: skip '{}': not valid JSON ({}).", file,
                                  errs.empty() ? "open failed" : errs);
                     ++skipped;
                     continue;
@@ -77,14 +76,11 @@ namespace OS {
                 JsonCodec::Preset preset;
                 std::string       why;
                 if (!JsonCodec::ParsePreset(root, preset, why)) {
-                    spdlog::warn("PresetStore: SKIP '{}': {}.", file, why);
+                    spdlog::warn("PresetStore: skip '{}': {}.", file, why);
                     ++skipped;
                     continue;
                 }
 
-                // `requires` is the author's hard gate. Slot styles pointing
-                // at absent plugins do NOT skip - those entries are simply
-                // inert, so optional-integration pieces degrade gracefully.
                 const std::string* missing = nullptr;
                 for (const auto& req : preset.requires_) {
                     if (!dh || !dh->LookupModByName(req)) {
@@ -93,7 +89,7 @@ namespace OS {
                     }
                 }
                 if (missing) {
-                    spdlog::info("PresetStore: SKIP '{}': requires '{}' (not in the "
+                    spdlog::info("PresetStore: skip '{}': requires '{}' (not in the "
                                  "load order).", file, *missing);
                     ++skipped;
                     continue;
@@ -106,9 +102,6 @@ namespace OS {
             }
         }
 
-        // User exports are a separate, editable source. Keep entries visible
-        // even if a required plugin has since been removed: missing styles are
-        // already inert, and the user must still be able to delete the file.
         ec.clear();
         if (std::filesystem::exists(kExportsDir, ec)) {
             std::vector<std::filesystem::path> files;
@@ -124,7 +117,7 @@ namespace OS {
                 const auto file = path.filename().string();
                 if (const auto size = std::filesystem::file_size(path, ec);
                     !ec && size > kMaxPresetBytes) {
-                    spdlog::warn("PresetStore: SKIP exported '{}': {} bytes (cap {}).",
+                    spdlog::warn("PresetStore: skip exported '{}': {} bytes (cap {}).",
                                  file, size, kMaxPresetBytes);
                     ++skipped;
                     continue;
@@ -135,7 +128,7 @@ namespace OS {
                 Json::CharReaderBuilder rb;
                 std::string             errs;
                 if (!in || !Json::parseFromStream(rb, in, &root, &errs)) {
-                    spdlog::warn("PresetStore: SKIP exported '{}': not valid JSON ({}).",
+                    spdlog::warn("PresetStore: skip exported '{}': not valid JSON ({}).",
                                  file, errs.empty() ? "open failed" : errs);
                     ++skipped;
                     continue;
@@ -144,7 +137,7 @@ namespace OS {
                 JsonCodec::Preset preset;
                 std::string       why;
                 if (!JsonCodec::ParsePreset(root, preset, why)) {
-                    spdlog::warn("PresetStore: SKIP exported '{}': {}.", file, why);
+                    spdlog::warn("PresetStore: skip exported '{}': {}.", file, why);
                     ++skipped;
                     continue;
                 }
@@ -170,6 +163,7 @@ namespace OS {
             std::scoped_lock l(lock_);
             presets_ = std::move(loaded);
             exports_ = std::move(exported);
+            ++generation_;
         }
         spdlog::info("PresetStore: {} preset(s) loaded across Curated and Exported, "
                      "{} skipped.", Count(), skipped);
@@ -190,6 +184,11 @@ namespace OS {
         return presets_.size() + exports_.size();
     }
 
+    std::uint64_t PresetStore::Generation() const {
+        std::scoped_lock l(lock_);
+        return generation_;
+    }
+
     void PresetStore::RequestRescan() {
         if (auto* task = SKSE::GetTaskInterface()) {
             task->AddTask([] { GetSingleton().Load(); });
@@ -197,8 +196,6 @@ namespace OS {
     }
 
     std::string PresetStore::ExportOutfit(const Outfit& a_outfit) {
-        // Prefill `requires` with every non-vanilla plugin the styles touch;
-        // the author trims optional ones by hand (PRESETS.md).
         static const std::set<std::string> kVanilla = {
             "skyrim.esm", "update.esm", "dawnguard.esm", "hearthfires.esm",
             "dragonborn.esm",
@@ -264,5 +261,4 @@ namespace OS {
         spdlog::info("PresetStore: deleted exported preset '{}'.", path.string());
         return true;
     }
-
 }  // namespace OS

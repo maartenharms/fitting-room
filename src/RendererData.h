@@ -5,14 +5,6 @@
 
 #include <cstddef>
 
-// RE::NiTexture::RendererData with the SDK's D3D11 types in its two pointer
-// fields. alandtse's library spells them as REX::W32::ID3D11Texture2D and
-// REX::W32::ID3D11ShaderResourceView, its own declarations of the same COM
-// interfaces, and this mod's dye and bake code talks to the device with the
-// SDK's. Same bytes, same vtables. The static_asserts hold the mirror to the
-// library's layout, so a library change breaks the build here rather than a
-// texture at run time. Allocation stays on the game's heap, as the engine
-// frees these.
 namespace OS {
     // TES_HEAP_REDEFINE_NEW spells the namespace bare, the way the library's
     // own RE and REL namespaces alias it.

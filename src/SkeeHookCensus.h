@@ -13,28 +13,8 @@
 #include <cstring>
 #include <iterator>
 
-// Who owns the entries OverlayFix detours inside skee64, read rather than
-// assumed.
-//
-// OverlayFix locates every one of its skee hooks by a HARDCODED OFFSET from
-// skee64.dll's base. Not a signature scan and not the Address Library, so the
-// build is pinned to one skee64 layout and a skee64 that does not match puts
-// the detour on unrelated bytes. Several of its hooks are also compile-time
-// gated (DISMEMBER_CRASH_FIX_ALPHA, MORPHCACHE_SHRINK_WORKAROUND,
-// CRASH_FIX_ALPHA), so which ones a shipped build actually installs is not
-// answerable from the source at all.
-//
-// Both questions are answered by reading the first bytes of each entry and
-// naming whoever the jump lands in. That is all this does: twelve reads, once,
-// no hook and no write. `docs/re/2026-08-24-overlayfix-hook-table.md` carries
-// the table this fills in.
-//
-// ⚠ THE OFFSETS ARE OverlayFix's, NOT OURS, and they are the one thing here
-// that can go stale. When they do, the report says so by naming skee64 itself
-// as the owner of every row, which is the same answer as "OverlayFix installed
-// nothing" and has to be read with the version in hand.
+// Who owns the entries OverlayFix detours inside skee64, read rather than assumed
 namespace OS::SkeeHookCensus {
-
     struct Site {
         std::uintptr_t offset;
         const char*    name;
@@ -75,21 +55,6 @@ namespace OS::SkeeHookCensus {
         return nt->OptionalHeader.SizeOfImage;
     }
 
-    // ⚠⚠ THE TABLE ABOVE IS A GUESS AND THE SCAN BELOW IS NOT. r80 read all
-    // eleven named entries and found a jump at NONE of them, with most of the
-    // entry bytes landing mid-instruction (`24 20`, `58 8B 45 30`, `46 08`),
-    // which is what a WRONG OFFSET looks like rather than what an uninstalled
-    // hook looks like. OverlayFix carries per-skee-build offset tables and
-    // picks one at runtime; the constants here came from one branch of its
-    // source and this rig's skee64 is evidently not the build that branch is
-    // for. A census that can only check offsets it guessed can never answer
-    // the question.
-    //
-    // So the real instrument is the other way round: walk skee64's executable
-    // bytes and report every jump whose TARGET lands inside OverlayFix. That
-    // finds a hook wherever it was installed and needs no offset at all. A
-    // stray E9 in data would have to point its rel32 into one particular
-    // 700 KB module to be a false positive, which is selective enough to trust.
     inline void ScanForForeignJumps(std::uintptr_t a_skee, std::size_t a_skeeSize,
                                     std::uintptr_t a_other, const char* a_otherName) {
         const auto otherSize = ImageSize(a_other);
@@ -119,11 +84,7 @@ namespace OS::SkeeHookCensus {
                     std::int32_t disp = 0;
                     std::memcpy(&disp, code + i + 2, sizeof(disp));
                     const auto slot = a_skee + i + 6 + static_cast<std::intptr_t>(disp);
-                    // ⚠ THE SLOT IS BOUNDS-CHECKED BEFORE IT IS READ. A jmp
-                    // qword ptr [rip+disp] found by scanning is not necessarily
-                    // a real instruction, so its disp32 is not necessarily a
-                    // real address, and dereferencing whatever it names would
-                    // be this instrument crashing the game it is measuring.
+                    // The slot is bounds-checked before it is read
                     if (slot < a_skee || slot + sizeof(std::uintptr_t) > a_skee + a_skeeSize) {
                         continue;
                     }
@@ -171,9 +132,9 @@ namespace OS::SkeeHookCensus {
         std::uint32_t byOverlayFix = 0;
         for (const auto& site : kSites) {
             if (size != 0 && site.offset >= size) {
-                spdlog::warn("SkeeHookCensus: {} at +0x{:X} is PAST THE END of this "
-                             "skee64 ({} bytes), so OverlayFix's offset does not "
-                             "belong to the build this rig runs.",
+                spdlog::warn(
+                    "SkeeHookCensus: {} at +0x{:X} is past the end of this skee64 ({} bytes), so OverlayFix's offset "
+                    "doesn't match this build",
                              site.name, site.offset, size);
                 continue;
             }
@@ -181,7 +142,7 @@ namespace OS::SkeeHookCensus {
             const auto target = OS::HookSite::JmpTargetAt(addr);
             const auto bytes  = OS::HookSite::BytesAt(addr, 8);
             if (target == 0) {
-                spdlog::info("SkeeHookCensus: {} at +0x{:X} (0x{:X}) is NOT detoured; "
+                spdlog::info("SkeeHookCensus: {} at +0x{:X} (0x{:X}) is not detoured; "
                              "entry reads [{}]. Gate: {}.",
                              site.name, site.offset, addr, bytes, site.gate);
                 continue;
@@ -192,15 +153,12 @@ namespace OS::SkeeHookCensus {
             if (mine) {
                 ++byOverlayFix;
             }
-            spdlog::info("SkeeHookCensus: {} at +0x{:X} (0x{:X}) is DETOURED into {} "
+            spdlog::info("SkeeHookCensus: {} at +0x{:X} (0x{:X}) is detoured into {} "
                          "(+0x{:X}); entry reads [{}]. Gate: {}.",
                          site.name, site.offset, addr, owner.name,
                          owner.base != 0 ? target - owner.base : 0u, bytes, site.gate);
         }
-        spdlog::info("SkeeHookCensus: {} of {} entries carry a jump, {} of them into "
-                     "OverlayFix. An entry with no jump is one its build did not "
-                     "install, either because its gate is off or because the offset "
-                     "no longer names that function.",
+        spdlog::debug("SkeeHookCensus: {} of {} entries carry a jump, {} into OverlayFix",
                      detoured, std::size(kSites), byOverlayFix);
 
         // And the answer that does not depend on those offsets being right.
@@ -210,5 +168,4 @@ namespace OS::SkeeHookCensus {
             reinterpret_cast<std::uintptr_t>(GetModuleHandleA("FittingRoom.dll")),
             "FittingRoom.dll");
     }
-
 }  // namespace OS::SkeeHookCensus

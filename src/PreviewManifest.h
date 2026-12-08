@@ -1,14 +1,5 @@
 #pragma once
 
-// The disk cache's manifest, as a pure codec: the file's shape, its staleness
-// rules and its entry states, apart from any IO.
-//
-// ⚠ AN UNREADABLE MANIFEST IS REFUSED, NEVER READ AS EMPTY. The disk cache
-// rewrites the file whole on save, so an empty read of a present file would be
-// a silent wipe of every entry, including the persisted failures that keep
-// broken NIFs from being re-parsed every session. MyDyes::CustomsFromPackText
-// walked into exactly this and its rule is copied here.
-
 #include <json/json.h>
 
 #include <cstdint>
@@ -19,7 +10,6 @@
 #include <string_view>
 
 namespace OS::PreviewManifest {
-
     inline constexpr std::uint32_t kFormatVersion = 1;
 
     // Four storage states; the UI sees three, because kStale reports to
@@ -27,31 +17,15 @@ namespace OS::PreviewManifest {
     enum class Status : std::uint8_t { kReady, kFailed, kStale, kMissing };
 
     struct Entry {
-        std::string   key;      // the FULL disk key, re-compared on every read:
+        std::string   key;      // the full disk key, re-compared on every read:
                                 // hash collisions are detected, not ignored
         Status        status{ Status::kMissing };
-        std::string   file;     // shard-relative, "AB/AB12....png"
+        std::string   file;     // root-relative UTF-8, "Skyrim-Steel Armor-a3f.png"
         std::uint32_t width{ 0 };
         std::uint32_t height{ 0 };
         std::string   failureReason;
         std::uint64_t updatedTick{ 0 };  // the eviction clock
-        // The image file's size, recorded when it was written.
-        //
-        // ⚠ HERE RATHER THAN AS ONE TOTAL IN THE HEADER, and the difference is
-        // what happens when an entry goes away. A single persisted total has
-        // nothing to subtract when an entry is evicted or overwritten, so it
-        // drifts and never recovers; a per-entry size subtracts exactly what it
-        // added. The load used to sum these by calling file_size() once per
-        // ready entry, which on a 14,991-entry cache was 2012 ms of USVFS
-        // round-trips on the thread that opens the editor (field 2026-08-12).
-        //
-        // ⚠ ZERO MEANS "NOT RECORDED YET", NOT "AN EMPTY FILE". A manifest
-        // written before this field existed has no sizes at all, so the load
-        // stats those entries once and writes the answer back. After one save
-        // the whole file carries them and nothing stats again. This is why the
-        // format version is NOT bumped: a bump refuses the old manifest, and
-        // refusing it wipes every thumbnail to save a migration that costs one
-        // session's worth of stats.
+        // The image file's size, recorded when it was written
         std::uint64_t bytes{ 0 };
     };
 
@@ -102,9 +76,8 @@ namespace OS::PreviewManifest {
         return Json::writeString(wb, root);
     }
 
-    // Nullopt on: unparseable text, a non-object root, a version mismatch, a
-    // thumbnail-size mismatch or a renderer mismatch. The last three are the
-    // spec's staleness mechanisms and they make a total cache reset free.
+    // Nullopt on: unparseable text, a non-object root, a version mismatch, a thumbnail-size mismatch or a renderer
+    // mismatch
     [[nodiscard]] inline std::optional<Manifest> FromText(
         std::string_view a_text, std::uint32_t a_thumbnailSize,
         std::string_view a_rendererVersion) {
@@ -117,7 +90,7 @@ namespace OS::PreviewManifest {
             !reader->parse(begin, begin + a_text.size(), &root, &errs)) {
             return std::nullopt;
         }
-        // ⚠ isObject() before operator[]: jsoncpp THROWS on an array root.
+        // isObject() before operator[]: jsoncpp throws on an array root.
         if (!root.isObject()) {
             return std::nullopt;
         }
@@ -139,7 +112,7 @@ namespace OS::PreviewManifest {
         if (entries.isObject()) {
             for (const auto& hash : entries.getMemberNames()) {
                 const auto& o = entries[hash];
-                // A malformed ENTRY costs that entry and the file survives:
+                // A malformed entry costs that entry and the file survives:
                 // DyesFromJson's split between an entry and a file.
                 if (!o.isObject() || !o["key"].isString() || !o["status"].isString()) {
                     continue;
@@ -155,14 +128,10 @@ namespace OS::PreviewManifest {
                                                   : std::string{};
                 e.updatedTick =
                     o["updatedTick"].isUInt64() ? o["updatedTick"].asUInt64() : 0u;
-                // Absent on every manifest written before the field existed,
-                // which is the migration path rather than an error: zero means
-                // "ask the filesystem once, then record it".
                 e.bytes = o["bytes"].isUInt64() ? o["bytes"].asUInt64() : 0u;
                 m.entries[hash] = std::move(e);
             }
         }
         return m;
     }
-
 }  // namespace OS::PreviewManifest

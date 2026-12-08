@@ -13,53 +13,28 @@
 #include <unordered_map>
 #include <vector>
 
-// The vendored header deliberately leaves the Skyrim types undefined so the
-// consumer can bind them to whatever RE layer it uses (see its own preamble).
-// CommonLibSSE-NG's are the ones this plugin is built on. These aliases must be
-// visible as UNQUALIFIED names from inside namespace OBody::API, so they live at
-// global scope and this stays the only TU that includes the vendored header.
 using Actor    = RE::Actor;
 using TESForm  = RE::TESForm;
 #include "../extern/OBody_API.h"
 
 namespace OS::ObodyApi {
-
     namespace {
-
         OBody::API::IPluginInterface* g_api = nullptr;
         std::string                   g_baseline;  // player's pre-Fitting-Room preset
         bool                          g_baselineCaptured{ false };
 
-        // Written by OBody's readiness callbacks (its thread), read by the
-        // editor (the Present/render thread) - hence atomic rather than a plain
-        // bool. Everything else here is touched only while ready.
+        // Written by OBody's readiness callbacks (its thread), read by the editor (the Present/render thread) - hence
+        // atomic rather than a plain bool
         std::atomic<bool> g_ready{ false };
 
-        // Atomic snapshot of the active outfit's ORefit policy. Bits 0..1 are
-        // mode (0 Auto / 1 On / 2 Off), bits 2..33 are styled torso slots, and
-        // bits 34..63 are hidden torso slots. Only bits 2, 16, and 26 occur in
-        // either mask, so the packed value fits. One atomic prevents a clothing
-        // callback from observing masks from one outfit and mode from another.
         std::atomic<std::uint64_t> g_playerORefitPolicy{ 0 };
         std::mutex                 g_npcPolicyLock;
         std::unordered_map<std::uint32_t, std::uint64_t> g_npcORefitPolicies;
 
-        // Re-entrancy guard: ForcefullyChangeORefitForActor can itself raise an
-        // OnORefitForcefullyChanged event, and re-asserting from inside our own
-        // re-assert would be an unbounded ping-pong on OBody's thread.
+        // Re-entrancy guard: ForcefullyChangeORefitForActor can itself raise an OnORefitForcefullyChanged event, and
+        // re-asserting from inside our own re-assert would be an unbounded ping-pong on OBody's thread
         std::atomic<bool> g_inReassert{ false };
 
-        // ⚠ ORefit IS RE-DERIVED BY OBODY ON EVERY CLOTHING CHANGE, and our
-        // transmog causes clothing changes. That is why a forced ORefit
-        // "didn't work" in the field: ForcefullyChangeORefitForActor was being
-        // applied, then silently undone the next time the player equipped
-        // anything, because OBody recomputes from the REAL worn gear (which our
-        // display never changes). Re-asserting on the event is the only way a
-        // per-outfit override can survive - a one-shot call at Apply cannot.
-        //
-        // Defined ABOVE ReadinessListener because that class registers this one
-        // on OBodyIsReady, and binding it to the IActorChangeEventListener&
-        // parameter needs the COMPLETE type - a forward declaration will not do.
         [[nodiscard]] std::uint64_t PackORefitPolicy(int a_mode,
                                                      std::uint32_t a_styleMask,
                                                      std::uint32_t a_hideMask) {
@@ -141,37 +116,6 @@ namespace OS::ObodyApi {
                 Settings::GetSingleton().requireWornForStyles));
         }
 
-        // ---- keeping the Shape page's morphs across an OBody body pass -------
-        //
-        // ⚠⚠ MEASURED 2026-08-16, AND IT IS TOTAL. Toggling Hide outfit runs a
-        // body pass, and every one of them emptied Fitting Room's own morph key:
-        //
-        //   Shape: RaceMenu's store LOST 1 of 1 morph(s) ... 'Amazon' page 1.180 store 0.000
-        //   Shape: RaceMenu's store LOST 2 of 2 morph(s) ...
-        //   Shape: RaceMenu's store LOST 3 of 3 morph(s) ...
-        //
-        // n of n, every time, both directions. OBody's apply clears EVERY morph
-        // key rather than the two it owns, so a shape written under our key is
-        // collateral. RaceMenu sums keys precisely so two mods can shape one
-        // body, and that only holds while neither clears the other's.
-        //
-        // ⚠⚠ AND THE SHAPE PAGE IS NOT THE STORAGE, WHICH IS WHY THIS IS NOT A
-        // UI BUG. A Shape slider writes straight through to RaceMenu and nothing
-        // in this plugin keeps a copy, so with the page CLOSED there was nobody
-        // to notice and nobody to put it back: an outfit change carrying a body
-        // preset silently destroyed the shape for good. The page-side watch that
-        // found this only runs while the page is open.
-        //
-        // ⚠ SO THE GUARD IS HERE, AT THE CONSUMER, and not at the call sites.
-        // Four paths reach an OBody apply - the editor, the session's player and
-        // follower passes, and Body Studio - and a fix at any one of them is a
-        // fix for that one. This is the same shape the hide-outfit defect was
-        // finally fixed with: gate where the damage happens, so every caller
-        // inherits it.
-        //
-        // ⚠ IT RESTORES ONLY WHAT WAS ACTUALLY LOST. The destructor re-reads the
-        // key and does nothing when everything it held is still there, so a pass
-        // that does not wipe costs one enumeration and no refresh at all.
         class ShapeKeeper {
         public:
             explicit ShapeKeeper(RE::Actor* a_actor)
@@ -202,16 +146,11 @@ namespace OS::ObodyApi {
                     return;
                 }
                 (void)RaceMenuMorphApi::ApplyShape(actor_, held_);
-                // ⚠ ONE INFO THE FIRST TIME, DEBUG AFTER. "Did this ever run" has
-                // to be answerable from an ordinary log, and a body pass happens
-                // on every outfit change, so a line per pass would drown the file.
                 static bool s_saidOnce = false;
                 if (!s_saidOnce) {
                     s_saidOnce = true;
                     spdlog::info(
-                        "Shape: an OBody body pass cleared {} of {} morph(s) under our key; "
-                        "put them back. This is expected and handled - OBody clears every "
-                        "morph key, not only its own.",
+                        "Shape: an OBody body pass cleared {} of {} morph(s) under our key, so they're put back",
                         lost, held_.size());
                 } else {
                     spdlog::debug("Shape: put back {} of {} morph(s) after an OBody body pass.",
@@ -255,9 +194,6 @@ namespace OS::ObodyApi {
                     return;
                 }
 
-                // Event flags are explicitly frozen before any listener runs.
-                // Another listener ahead of us may already have changed the
-                // actor, so ask OBody for the authoritative state instead.
                 const bool isApplied = api->ActorHasORefitApplied(a_actor);
                 const bool shouldBe = (want == 1);
                 if (isApplied == shouldBe) {
@@ -280,12 +216,6 @@ namespace OS::ObodyApi {
             return listener;
         }
 
-        // ⚠ THIS LISTENER MUST OUTLIVE THE PROCESS. The API contract is explicit:
-        // the instance handed to OBody "must remain valid until the process
-        // terminates". A member of some singleton that could be torn down, or
-        // anything with a non-trivial destructor ordering story, is a
-        // use-after-free waiting for someone else's load order. A function-local
-        // static with static storage duration is the cheapest way to be sure.
         class ReadinessListener final : public OBody::API::IOBodyReadinessEventListener {
         public:
             void OBodyIsReady() override {
@@ -293,10 +223,6 @@ namespace OS::ObodyApi {
                 spdlog::info("OBody: API ready.");
                 RegisterChangeListenerOnce();
                 LogCapabilitiesOnce();
-                // The save's active outfit may have refreshed while OBody was
-                // still unready. Re-run the single appearance path now so its
-                // preset and ORefit mode cannot remain unapplied until the next
-                // unrelated edit or equipment change.
                 OutfitSession::RequestRefresh();
                 OutfitSession::RequestRefreshLoadedNpcs();
 #if defined(FR_BODY_STUDIO)
@@ -307,17 +233,11 @@ namespace OS::ObodyApi {
             }
 
             void OBodyIsNoLongerReady() override {
-                // Fires around saves, not just at shutdown. Anything cached from
-                // the API (preset name string_views above all) is dead from here
-                // until the next OBodyIsReady.
                 g_ready.store(false, std::memory_order_release);
                 spdlog::debug("OBody: API no longer ready (expected around saves).");
             }
 
         private:
-            // Registered once per session. HasRegisteredEventListener guards
-            // the ready/unready cycle (which repeats on every save) from
-            // stacking duplicate registrations.
             static void RegisterChangeListenerOnce() {
                 if (!g_api || g_api->HasRegisteredEventListener(Changes())) {
                     return;
@@ -326,14 +246,11 @@ namespace OS::ObodyApi {
                     spdlog::info("OBody: change listener registered - a per-outfit ORefit "
                                  "override now survives equipment changes.");
                 } else {
-                    spdlog::warn("OBody: change listener registration REFUSED; a per-outfit "
+                    spdlog::warn("OBody: change listener registration refused; a per-outfit "
                                  "ORefit override will be undone by the next equip.");
                 }
             }
 
-            // Once per session, not once per ready-cycle: the ready/unready
-            // cycle repeats on every save, and logging preset counts each time
-            // would put a line in the log for every save the player makes.
             static void LogCapabilitiesOnce() {
                 static std::once_flag once;
                 std::call_once(once, [] {
@@ -362,13 +279,9 @@ namespace OS::ObodyApi {
         }
 
         void RestoreDefaultORefit(OBody::API::IPluginInterface& a_api, RE::Actor* a_actor) {
-            // "Default" means OBody's normal result for the actor's REAL gear,
-            // not merely its global MCM switch. A globally enabled ORefit still
-            // stays off for an actor OBody considers naked.
             const bool shouldBe = a_api.IsORefitEnabled() && !a_api.ActorIsNaked(a_actor);
             a_api.ForcefullyChangeORefitForActor(a_actor, shouldBe);
         }
-
     }  // namespace
 
     void Request() {
@@ -384,16 +297,10 @@ namespace OS::ObodyApi {
                                                 sizeof(decltype(req)), "OBody");
 
         if (g_api) {
-            // Naming ourselves is purely diagnostic - it is what OBody prints
-            // when it attributes an API call, so a bug report naming us is
-            // traceable in OBody's own log rather than only in ours.
             g_api->SetOwner("FittingRoom");
             spdlog::info("OBody: plugin API acquired (v{}). Body settings are available.",
                          static_cast<int>(g_api->PluginAPIVersion()));
         } else {
-            // Not an error: no OBody, an OBody older than 4.4.0 (the release
-            // that added the API), or a version it no longer serves. The body
-            // category simply does not appear.
             spdlog::info("OBody: no plugin API (OBody absent, or older than 4.4.0). "
                          "Per-outfit body settings will be hidden.");
         }
@@ -419,15 +326,12 @@ namespace OS::ObodyApi {
             return out;
         }
 
-        // Ask for exactly what the count promised, then trust the RETURN VALUE
-        // rather than the count: the two are read at slightly different moments
-        // and only the return value describes what was actually written.
         std::vector<std::string_view> views(n);
         const std::size_t written = api->GetPresetNames(category, views.data(), views.size());
 
         out.reserve(written);
         for (std::size_t i = 0; i < written; ++i) {
-            out.emplace_back(views[i]);  // COPY - see the note in ObodyApi.h
+            out.emplace_back(views[i]);  // Copy - see the note in ObodyApi.h
         }
         return out;
     }
@@ -495,10 +399,6 @@ namespace OS::ObodyApi {
     }
 
     void ForgetPlayerBaseline() {
-        // The baseline is one character's "usual body", latched once. Across
-        // a save load it would restore the OUTGOING character's preset onto
-        // whoever was loaded (round eighteen's cross-save latch family), so
-        // the load boundary clears it and the next handoff re-captures.
         g_baseline.clear();
         g_baselineCaptured = false;
     }
@@ -550,9 +450,6 @@ namespace OS::ObodyApi {
     void ApplyOutfitBody(RE::Actor* a_actor, std::string_view a_preset, int a_orefit,
                          std::uint32_t a_torsoStyleMask,
                          std::uint32_t a_torsoHideMask) {
-        // Publish even while OBody is unready. A save-load refresh commonly
-        // lands in that window, and the clothing listener must still know what
-        // the active outfit wants when readiness returns.
         SetPolicyForActor(a_actor, PackORefitPolicy(
             a_orefit, a_torsoStyleMask, a_torsoHideMask));
 
@@ -562,10 +459,6 @@ namespace OS::ObodyApi {
         }
 
         if (!a_preset.empty()) {
-            // CAPTURE BEFORE THE FIRST ASSIGN, and only ever once. Reading the
-            // assigned preset AFTER assigning would just read back our own
-            // value, and re-capturing on a later switch would overwrite the
-            // real baseline with the previous outfit's preset.
             if (!g_baselineCaptured) {
                 g_baseline         = AssignedPreset(a_actor);
                 g_baselineCaptured = true;
@@ -575,25 +468,15 @@ namespace OS::ObodyApi {
             }
             AssignPreset(a_actor, a_preset, true);
         } else if (g_baselineCaptured) {
-            // "Your usual body": revert, but ONLY if we ever moved it. Without
-            // this guard an outfit with no body setting would clear the preset
-            // of a player who set one in OBody's own MCM and never touched ours.
             AssignPreset(a_actor, g_baseline, true);  // empty baseline clears the assignment
         }
 
-        // OBody's GenerateBodyByPreset clears its OClothe morph key and then
-        // derives ORefit again from the actor's REAL equipped torso. Therefore
-        // the outfit override must be the final operation, after any preset
-        // assignment or baseline restore, or opening Fitting Room can silently
-        // replace Force Off with the real gear's refit state.
         const int desiredORefit = DesiredORefit(a_actor);
         switch (desiredORefit) {
             case 1: api->ForcefullyChangeORefitForActor(a_actor, true); break;
             case 2: api->ForcefullyChangeORefitForActor(a_actor, false); break;
             default:
-                // Leaving a forced outfit must not leave its actor state stuck
-                // behind. Restore OBody's normal real-gear result once, then
-                // want==0 lets future clothing updates follow OBody normally.
+                // Leaving a forced outfit must not leave its actor state stuck behind
                 RestoreDefaultORefit(*api, a_actor);
                 break;
         }
@@ -611,12 +494,6 @@ namespace OS::ObodyApi {
             return;
         }
 
-        // Followers are not guaranteed to have crossed OBody's normal
-        // distribution path before Fitting Room edits them. Establish that
-        // state first. AssignPreset uses
-        // ForceImmediateApplicationOfMorphs, so it both stores the assignment
-        // and applies it; calling ApplyOBodyMorphsToActor again would regenerate
-        // the same body twice and add no stronger guarantee.
         api->EnsureActorIsProcessed(a_actor);
         const std::string_view requested =
             !a_preset.empty() ? a_preset
@@ -668,5 +545,4 @@ namespace OS::ObodyApi {
             RestoreDefaultORefit(*api, a_actor);
         }
     }
-
 }  // namespace OS::ObodyApi

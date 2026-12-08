@@ -1,4 +1,5 @@
 #include "FsmpXmlOverrides.h"
+#include "BuildChannel.h"
 
 #include <json/json.h>
 
@@ -7,22 +8,16 @@
 #include <deque>
 #include <fstream>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace OS::FsmpXmlOverrides {
-
     namespace {
-
         struct Row {
             std::string sourceSuffix;  // lowered, backslashes
             std::string replacement;   // game-relative path, verbatim
         };
         std::vector<Row> g_rows;
 
-        // The extra data's 'value' is a raw char* into NIF-owned storage; the
-        // replacement string must outlive the clone, so it is interned here
-        // for the session. Bounded by the number of mapped wigs ever worn.
         std::deque<std::string> g_interned;
 
         [[nodiscard]] std::string Lowered(const char* a_s) {
@@ -32,13 +27,11 @@ namespace OS::FsmpXmlOverrides {
             });
             return out;
         }
-
     }  // namespace
 
     void Load() {
         g_rows.clear();
-        const char* path =
-            "Data/SKSE/Plugins/FittingRoom/fsmp/fsmp-xml-overrides.json";
+        const auto path = BuildChannel::DataPath("fsmp/fsmp-xml-overrides.json");
         std::ifstream in(path);
         if (!in) {
             spdlog::info("FsmpXmlOverrides: no override map shipped; every wig "
@@ -65,13 +58,6 @@ namespace OS::FsmpXmlOverrides {
     }
 
     namespace {
-
-        // r54, Jenassa's wig: the fresh root a claim hands over is usually the
-        // GEOMETRY itself (FSMP's SkinSingleGeometry logs that very object),
-        // and extra data lives on NiObjectNET, which every NiAVObject is. The
-        // old AsNode() gate returned false on every shape without a word, the
-        // original GuanYinping.xml reached FSMP, and the 29 body bones held
-        // her still. One object's own extra-data list:
         bool SwapOnObject(RE::NiAVObject* a_obj) {
             const auto count = a_obj->GetExtraDataSize();
             for (std::uint16_t i = 0; i < count; ++i) {
@@ -108,9 +94,6 @@ namespace OS::FsmpXmlOverrides {
             return false;
         }
 
-        // The exporter parks the extra data on whichever node it liked; the
-        // claim hands over one root per part. Sweep the subtree so the file
-        // is re-pointed wherever it sits, before the publish reads it.
         bool SwapWalk(RE::NiAVObject* a_obj, int a_depth) {
             if (!a_obj || a_depth > 16) {
                 return false;
@@ -125,7 +108,6 @@ namespace OS::FsmpXmlOverrides {
             }
             return swapped;
         }
-
     }  // namespace
 
     bool SwapIfMapped(RE::NiAVObject* a_root) {
@@ -134,5 +116,4 @@ namespace OS::FsmpXmlOverrides {
         }
         return SwapWalk(a_root, 0);
     }
-
 }  // namespace OS::FsmpXmlOverrides

@@ -57,7 +57,7 @@ int main() {
         CHECK(h.Entries().empty());
     }
 
-    {  // a colour matching an installed dye is refused; one matching nothing is kept
+    {
         std::vector<Dye> palette;
         Dye              d;
         d.id     = "eso:test-red";
@@ -89,7 +89,7 @@ int main() {
         CHECK(IsHandPicked(0x12, 0x34, 0x56, {}));        // empty palette reaches nothing
     }
 
-    {  // an unchanged channel is not re-captured, and a cleared one is not captured
+    {
         std::vector<Dye> palette;
         Outfit           base;
         base.SetDye(2, DyeChannelId::kPrimary, DyeChannel{ true, 0x12, 0x34, 0x56 });
@@ -109,11 +109,7 @@ int main() {
         CHECK(b.Entries() == a.Entries());
     }
 
-    {  // ⚠ THE GOLDEN v1 LAYOUT. NEVER regenerate this from Encode: its whole
-       // job is to fail when the layout drifts, and every other case in this
-       // file derives its bytes from Encode, so a reorder would move encoder
-       // and decoder together and keep them all green while making every
-       // shipped save unreadable.
+    {  // The golden v1 layout. Never regenerate this from Encode: its whole
         DyeHistoryList a;
         a.Add(0x11, 0x22, 0x33);
         a.Add(0x44, 0x55, 0x66);

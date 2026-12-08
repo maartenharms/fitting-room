@@ -13,7 +13,6 @@
 #include <system_error>
 
 namespace OS::MyDyes {
-
     namespace {
         const auto kPackPath =
             std::filesystem::path(BuildChannel::DataPath("Dyes")) / "custom.json";
@@ -23,9 +22,6 @@ namespace OS::MyDyes {
         std::string folded{ kIdPrefix };
         folded.reserve(a_name.size() + kIdPrefix.size());
         for (const char c : a_name) {
-            // The same character set FileNameFor folds, for the same reason,
-            // plus lowercasing so "Rose Gold" and "rose gold" are one dye
-            // rather than two that shadow each other in the grid.
             const bool bad = c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' ||
                              c == '"' || c == '<' || c == '>' || c == '|' ||
                              static_cast<unsigned char>(c) < 0x20;
@@ -59,17 +55,9 @@ namespace OS::MyDyes {
         if (a_dye.colour.flake > 0) {
             o["flake"] = a_dye.colour.flake;
         }
-        // The cut, only when the dye says one: 128 is "nothing said" and the
-        // default picture, so a dye that says nothing looks on disk exactly
-        // like one authored before the byte existed.
         if (a_dye.colour.cut != 128) {
             o["cut"] = a_dye.colour.cut;
         }
-        // ⚠ OMITTED WHEN THE DYE DEFERS, which is what the empty spelling says
-        // and why NameForChoice has one. A dye that names no blend must look on
-        // disk exactly like every dye authored before blends existed, so
-        // writing "default" here would put a word in hand-editable files that
-        // means nothing to a reader and nothing to the parser.
         if (const auto blend = OS::DyeBlend::NameForChoice(
                 OS::DyeBlend::ChoiceFromByte(a_dye.colour.blend));
             !blend.empty()) {
@@ -133,29 +121,14 @@ namespace OS::MyDyes {
             !reader->parse(begin, begin + a_text.size(), &root, &errs)) {
             return std::nullopt;
         }
-        // ⚠ isObject() BEFORE operator[], and it is a crash guard rather than
-        // tidiness. jsoncpp only tolerates object or null on the left and
-        // throws Json::LogicError for an array, a string or a number, the same
-        // trap DyesFromJson documents. && short-circuits, so the reach for
-        // "dyes" never happens on a root that would throw.
         if (!root.isObject()) {
             return std::nullopt;
         }
-        // A pack with no "dyes" key at all is a readable EMPTY pack, not a
-        // refusal: it is what the loader reads as zero dyes, and refusing it
-        // would dead-end a player whose file was hand-emptied, declining every
-        // save afterwards with the pack sitting right there. A "dyes" that is
-        // present and not an array is the other case, a file saying something
-        // this code does not understand, and that one is refused.
         if (root.isMember("dyes") && !root["dyes"].isArray()) {
             return std::nullopt;
         }
 
         std::vector<Dye> out;
-        // The cost is the loader's concern and never round trips: DyeToJson
-        // writes no "cost" key, so nothing here can carry one back out to
-        // disk and any default is as good as any other. Zero says that
-        // plainly rather than inventing a number the file will never hold.
         (void)DyePalette::DyesFromJson(root, 0, out);
         for (auto& d : out) {
             d.custom = true;
@@ -172,9 +145,6 @@ namespace OS::MyDyes {
         }
         std::ifstream in(kPackPath, std::ios::binary);
         if (!in) {
-            // ⚠ THE FILE IS THERE AND WE CANNOT OPEN IT, so this is the
-            // refusal, not the empty pack above. Another process holding it
-            // open is exactly when overwriting it would hurt most.
             return std::nullopt;
         }
         const std::string text{ std::istreambuf_iterator<char>(in),
@@ -191,7 +161,7 @@ namespace OS::MyDyes {
         }
         auto customs = LoadPack();
         if (!customs) {
-            return false;  // never write over a pack this build could not read
+            return false;
         }
         UpsertById(*customs, a_dye);
         return WritePack(*customs);
@@ -209,5 +179,4 @@ namespace OS::MyDyes {
         }
         return WritePack(*customs);
     }
-
 }  // namespace OS::MyDyes

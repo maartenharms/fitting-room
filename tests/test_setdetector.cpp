@@ -50,7 +50,7 @@ int main() {
         CHECK(CleanPluginName("Elaborate Textiles.esp") == "Elaborate Textiles");
     }
 
-    // Build a DetectStyle. slot is an EDITOR slot (30=head, 32=body, 33=hands,
+    // Build a DetectStyle. slot is an editor slot (30=head, 32=body, 33=hands,
     // 37=feet, 46=cloak); the mask/primaryBit derive from it.
     auto mk = [](const char* name, const char* plugin, std::uint32_t editorSlot,
                  std::uint8_t type = 0) {
@@ -104,8 +104,6 @@ int main() {
         CHECK(Detect({ robe }, {}).size() == 1);
     }
     {  // Colour variants of one dress collapse onto a base row, and each
-       // alternate earns a row of its own (user's call, 2026-08-20). The label
-       // is what the alternate's name has and the base's does not.
         std::vector<DetectStyle> in = {
             mk("Elaborate Textiles - Emerald Dress", "ET.esp", 32),
             mk("Elaborate Textiles - Ruby Dress", "ET.esp", 32),
@@ -122,8 +120,6 @@ int main() {
         CHECK(bodyHasAlt);
         CHECK(sets[1].name == "Elaborate Textiles - Ruby");
         CHECK(sets[1].outfit.EntryFor(OS::kBitBody).style == in[1].key);
-        // ⚠ THE REST OF THE SET RIDES ALONG. A variant row is the same outfit
-        // with ONE slot swapped, not a row holding a single piece.
         CHECK(sets[1].outfit.EntryFor(OS::kBitFeet).style == in[2].key);
         CHECK(sets[1].variants.empty());  // the count belongs to the base row
     }
@@ -152,7 +148,7 @@ int main() {
         CHECK(sets.size() == 1);
         CHECK(sets[0].name == "Tiny");  // named from the plugin
     }
-    {  // large plugin with no usable stems -> residual dropped (no Frankenstein)
+    {
         std::vector<DetectStyle> in;
         for (int i = 0; i < 12; ++i) {
             in.push_back(mk("Cuirass", "Mega.esp", 32));  // 12 nameless bodies
@@ -235,7 +231,7 @@ int main() {
         CHECK(sets[0].outfit.WeaponEntryFor(OS::WeaponClass::Dagger).kind ==
               OS::SlotEntry::Kind::kPassthrough);
     }
-    {  // prefix-merge: an unrecognized-slot piece attaches to its set (Gladiator)
+    {
         std::vector<DetectStyle> in = {
             mk("Gladiator Cuirass", "Glad.esp", 32),
             mk("Gladiator Boots", "Glad.esp", 37),
@@ -247,7 +243,7 @@ int main() {
         CHECK(sets[0].outfit.EntryFor(OS::BitForEditorSlot(49)).kind ==
               OS::SlotEntry::Kind::kStyle);  // the extra (pelvis) slot is included
     }
-    {  // prefix-merge does NOT fuse two distinct standalone sets
+    {  // prefix-merge does not fuse two distinct standalone sets
         std::vector<DetectStyle> in = {
             mk("Iron Cuirass", "V.esp", 32), mk("Iron Boots", "V.esp", 37),
             mk("Iron Dragon Cuirass", "V.esp", 32),  // "iron dragon" stands alone
@@ -262,7 +258,7 @@ int main() {
         opts.excludeBodyKeys.push_back(body.key);
         CHECK(Detect(in, opts).empty());
     }
-    {  // a FITTING piece is preferred over an unfit one for the same slot
+    {  // a fitting piece is preferred over an unfit one for the same slot
         auto body      = mk("Nice Cuirass", "X.esp", 32);
         auto bootsUnfit = mk("Nice Boots", "X.esp", 37);
         bootsUnfit.fits = false;
@@ -273,10 +269,6 @@ int main() {
         CHECK(sets.size() == 2);  // the base plus the unfit boot's own row
         CHECK(sets[0].outfit.EntryFor(OS::kBitFeet).style.localFormID == 0x999);
         CHECK(sets[0].fullyFits);  // body fits (default) + the chosen feet rep fits
-        // ⚠ AND THE VARIANT ROW CARRIES ITS OWN FIT VERDICT rather than the
-        // base's. AutoPresets drops a set that does not render, so a row built
-        // on an unfit piece has to say so or it reaches the browser and draws
-        // nothing.
         CHECK(!sets[1].fullyFits);
     }
     {  // a set with an unfit representative is marked not-fully-fitting
@@ -301,11 +293,6 @@ int main() {
         CHECK(!sets[1].fullyFits);
     }
 
-    // ---- CompleteFromOutfits: the guard armour report --------------------
-    // The measured shape, from Skyrim.esm: the guard outfit record names
-    // ArmorGuardCuirassWhiterun and ArmorStormcloakBoots, whose names share no
-    // word at all, so the clusterer correctly files the boots under Stormcloak
-    // and the guard set has no feet.
     {
         auto guardBody  = mk("Whiterun Guard's Armor", "Skyrim.esm", 32);
         auto guardHelm  = mk("Whiterun Guard's Helmet", "Skyrim.esm", 31);
@@ -336,15 +323,13 @@ int main() {
         CHECK(guard->outfit.EntryFor(OS::kBitFeet).style == scBoots.key);
         CHECK(guard->coverage == 3);  // head + body + feet, re-counted
 
-        // ⚠ AND THE STORMCLOAK SET STILL HAS ITS OWN BOOTS. Completing one set
-        // reads the other's pieces; it must not move them.
         for (const auto& s : sets) {
             if (s.name == "Stormcloak") {
                 CHECK(s.outfit.EntryFor(OS::kBitFeet).style == scBoots.key);
             }
         }
     }
-    {  // A slot the clusterer already chose is NEVER overwritten.
+    {  // A slot the clusterer already chose is never overwritten.
         auto body  = mk("Ebony Cuirass", "V.esp", 32);
         auto boots = mk("Ebony Boots", "V.esp", 37);
         auto other = mk("Fur Boots", "V.esp", 37);
@@ -356,7 +341,7 @@ int main() {
         CHECK(CompleteFromOutfits(sets, outfits, in) == 0);
         CHECK(sets[0].outfit.EntryFor(OS::kBitFeet).style == boots.key);
     }
-    {  // The BODY is never replaced, even by an outfit record naming another
+    {  // The body is never replaced, even by an outfit record naming another
        // one. The body piece is the identity this match was made on.
         auto body   = mk("Scaled Cuirass", "V.esp", 32);
         auto helm   = mk("Scaled Helmet", "V.esp", 31);
@@ -370,7 +355,7 @@ int main() {
         CHECK(sets[0].outfit.EntryFor(OS::kBitBody).style == body.key);
     }
     {  // An outfit record that does not name this set's body piece contributes
-       // NOTHING. This is the anti-Frankenstein guard: without it, any record
+       // Nothing. This is the anti-Frankenstein guard: without it, any record
        // could donate to any set.
         auto body    = mk("Elven Cuirass", "V.esp", 32);
         auto helm    = mk("Elven Helmet", "V.esp", 31);
@@ -384,7 +369,7 @@ int main() {
         CHECK(sets[0].outfit.EntryFor(OS::kBitFeet).kind ==
               OS::SlotEntry::Kind::kPassthrough);
     }
-    {  // ⚠ AN UNFIT PIECE IS NEVER ADDED. AutoPresets drops a set whose
+    {  // An unfit piece is never added. AutoPresets drops a set whose
        // representatives do not all render, so filling a slot with one would
        // delete a set that was showing correctly.
         auto body   = mk("Glass Cuirass", "V.esp", 32);
@@ -421,16 +406,6 @@ int main() {
         CHECK(sets.size() == 1);
     }
 
-    // ---- CompleteFromOutfits: a contested slot is left empty ---------------
-    // ⚠⚠ THE BODY'S IDENTITY IS NOT ENOUGH, and the header above claimed it
-    // was. Measured in the field 2026-08-20 on a 235-plugin load order: the
-    // Iron set gained a DWARVEN helmet, Ebony gained an IRON one, Stormcloak
-    // gained an IMPERIAL OFFICER'S, and one Twisted Faith Mask reached a dozen
-    // unrelated sets. A generic cuirass is named by dozens of NPC outfit
-    // records that pair it with whatever that NPC happened to wear, and the
-    // old rule let the FIRST record reached win the slot outright. Agreement
-    // across the records that name this body is what separates "this set's
-    // missing boot" from "one bandit's hat".
     {
         auto body    = mk("Iron Cuirass", "Skyrim.esm", 32);
         auto boots   = mk("Iron Boots", "Skyrim.esm", 37);
@@ -449,7 +424,7 @@ int main() {
         };
         CHECK(ironOf(sets) != nullptr);
 
-        // Two records name this body and DISAGREE about slot 31.
+        // Two records name this body and disagree about slot 31.
         const std::vector<DetectOutfit> outfits = {
             { { body.key, dwarven.key } },
             { { body.key, orcish.key } },
@@ -460,8 +435,7 @@ int main() {
         CHECK(iron->outfit.EntryFor(OS::kBitHair).kind ==
               OS::SlotEntry::Kind::kPassthrough);
     }
-    {  // ⚠ AND AGREEMENT STILL FILLS. Every record that names this body offers
-       // the same boot, which is the guard-armour shape this pass exists for.
+    {  // And agreement still fills. Every record that names this body offers
         auto body  = mk("Whiterun Guard's Armor", "Skyrim.esm", 32);
         auto helm  = mk("Whiterun Guard's Helmet", "Skyrim.esm", 31);
         auto boots = mk("Stormcloak Boots", "Skyrim.esm", 37);
@@ -479,13 +453,7 @@ int main() {
             }
         }
     }
-    {  // ⚠⚠ SLOT 52 IS NEVER FILLED, WHATEVER THE RECORDS AGREE ON. It is the
-       // community's schlong slot: The New Gentleman and SOS both reach the
-       // body through it, and this load order parks a TNG GenitalCover there.
-       // A set that owns 52 displaces that cover the moment it is worn, which
-       // is a HIMBO male standing in full armour with his genitals out (field
-       // 2026-08-20). Mannequin.cpp already refuses to DRAW slot 52; refusing
-       // to OWN it is the same rule one layer earlier.
+    {  // Slot 52 is never filled, whatever the records agree on. It is the
         auto body = mk("Triss Cuirass", "Triss.esp", 32);
         auto helm = mk("Triss Helmet", "Triss.esp", 31);
         auto neck = mk("Triss Necklace", "Triss.esp", 52);
@@ -500,13 +468,7 @@ int main() {
         }
     }
 
-    {  // ⚠⚠ A CIRCLET AUTHORED AS CLOTHING STILL BELONGS TO ITS HEAVY SET.
-       // Field 2026-08-20, the user's Callisto card: the mod ships
-       // _Fuse00_CircletOutfitCallisto on slot 42 as CLOTHING beside a heavy
-       // body, gauntlets and boots, so the type in the cluster key split it
-       // off, it could not stand alone, and the set was shown with no head
-       // piece. The stray type also earned the set a "(Heavy)" suffix it had
-       // nothing to be distinguished from.
+    {  // A circlet authored as clothing still belongs to its heavy set.
         std::vector<DetectStyle> in = {
             mk("Callisto Armor", "Callisto.esp", 32, 1),
             mk("Callisto Gauntlets", "Callisto.esp", 33, 1),
@@ -520,7 +482,7 @@ int main() {
               OS::SlotEntry::Kind::kStyle);
         CHECK(sets[0].coverage == 4);  // head now counts
     }
-    {  // ...and a real clothing SET of the same stem is still its own set,
+    {  // ...and a real clothing set of the same stem is still its own set,
        // because only a cluster that cannot stand alone is ever merged.
         std::vector<DetectStyle> in = {
             mk("Sylvan Cuirass", "Syl.esp", 32, 1),
@@ -553,12 +515,6 @@ int main() {
         }
     }
 
-    // ---- CompleteFromOutfits: a piece may not contest an occupied slot -----
-    // ⚠⚠ THE FIELD REPORT OF 2026-08-20, MEASURED OFF Skyrim.esm AND REPRODUCED
-    // HERE. 'Scaled' wears ArmorScaledHelmet, slots 31 and 42. An outfit record
-    // pairs the scaled cuirass with ExecutionHood, slots 30, 31, 42 and 43.
-    // Slot 30 was free, so the old rule filled it and the card drew two helmets
-    // on one head. The engine cannot equip that pair at all.
     {
         auto body  = mk("Scaled Cuirass", "S.esp", 32);
         auto helm  = mk("Scaled Helmet", "S.esp", 31);
@@ -602,7 +558,7 @@ int main() {
         CHECK(sets[0].outfit.EntryFor(OS::BitForEditorSlot(31)).kind ==
               OS::SlotEntry::Kind::kPassthrough);
     }
-    {  // A piece that overlaps NOTHING is still filled, so the rule refuses
+    {  // A piece that overlaps nothing is still filled, so the rule refuses
        // exactly the collisions and nothing else.
         auto body  = mk("Reach Guard's Armor", "H.esp", 32);
         auto full  = mk("Reach Guard's Helmet", "H.esp", 30);
@@ -617,10 +573,7 @@ int main() {
         CHECK(CompleteFromOutfits(sets, outfits, in) == 1);
         CHECK(sets[0].outfit.EntryFor(OS::kBitFeet).style == boots.key);
     }
-    {  // ⚠⚠ JEWELLERY IS NEVER COMPLETED. An amulet or ring in an outfit record
-       // is that NPC's own, not the armour's. Field 2026-08-20: 'Hide' gained
-       // the Amulet of Dibella and 'Scaled' gained Ogmund's Amulet of Talos and
-       // Nightweaver's Band, each off one NPC record that nothing contradicted.
+    {  // JEWELLERY is never completed. An amulet or ring in an outfit record
         auto body   = mk("Hide Cuirass", "J.esp", 32);
         auto helm   = mk("Hide Helmet", "J.esp", 31);
         auto amulet = mk("Amulet of Dibella", "J.esp", 35);

@@ -13,15 +13,10 @@
 #include <system_error>
 
 namespace OS::PreviewScopes {
-
     namespace {
         std::mutex g_lock;
         ScopeSet   g_set;
 
-        // The same fold PreviewGrid::FoldPath applies, kept here rather than
-        // reached for: this module is pure of the engine side on purpose, and
-        // an author's file is folded ONCE at load so the match loop does no
-        // per-geometry case work.
         [[nodiscard]] std::string Fold(std::string_view a_in) {
             std::string out;
             out.reserve(a_in.size());
@@ -61,18 +56,11 @@ namespace OS::PreviewScopes {
         std::size_t     files = 0;
         std::error_code ec;
         if (!std::filesystem::exists(dir, ec) || ec) {
-            // No directory is the ordinary state of an install that ships no
-            // fixups. Not a warning: an empty scope set is exactly the
-            // behaviour of every build before this feature.
             const std::lock_guard lock{ g_lock };
             g_set = std::move(built);
             return 0;
         }
 
-        // Sorted, so two files covering one path resolve the same way on every
-        // machine. directory_iterator's order is filesystem-defined, and a
-        // rule set that depends on it is a bug that only shows on somebody
-        // else's disk.
         std::vector<std::filesystem::path> paths;
         for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
             if (ec) {
@@ -102,11 +90,6 @@ namespace OS::PreviewScopes {
             Json::CharReaderBuilder rb;
             std::string             errs;
             if (!Json::parseFromStream(rb, in, &root, &errs) || !root.isObject()) {
-                // ⚠ ONE BAD FILE COSTS ITS OWN SCOPES AND NOTHING ELSE. These
-                // are hand-authored fixups, the dye packs' shape rather than
-                // the machine-written shared-unlock file's, so per-file
-                // tolerance is right: a third party shipping a broken fixup
-                // must not disarm the ones that work.
                 spdlog::warn("PreviewScopes: '{}' did not parse and was skipped: {}",
                              path.string(), errs);
                 continue;
@@ -125,13 +108,9 @@ namespace OS::PreviewScopes {
                     scope.path = Fold(s["path"].asString());
                 }
                 if (scope.path.empty()) {
-                    // ⚠ REFUSED, NOT TREATED AS "EVERYTHING". A scope with no
-                    // path is a typo, and the generous reading of it applies
-                    // one mod's hide list to the entire catalog, which shows up
-                    // as blank cards rather than as a bad rule.
-                    spdlog::warn("PreviewScopes: a scope in '{}' has no \"path\" and "
-                                 "was dropped. A scope with no path would cover every "
-                                 "model in the game.",
+                    spdlog::warn(
+                        "PreviewScopes: a scope in '{}' has no \"path\" and was dropped, as it would cover every "
+                        "model",
                                  path.string());
                     continue;
                 }
@@ -153,5 +132,4 @@ namespace OS::PreviewScopes {
         }
         return count;
     }
-
 }  // namespace OS::PreviewScopes

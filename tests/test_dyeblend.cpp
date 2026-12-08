@@ -1,5 +1,3 @@
-// The per-dye blend choice. No SKSE, no engine - DyeBlend.h is pure by the
-// same rule DyeRamp.h is: no test compiles OutfitDye.cpp or EditorUI.cpp.
 #include "DyeBlend.h"
 
 #include <cstdio>
@@ -16,12 +14,7 @@ static int g_failures = 0;
 int main() {
     using namespace OS::DyeBlend;
 
-    {  // ⚠⚠ THE ONE THAT MATTERS. Zero DEFERS, so a channel decoded from a v18
-       // record - and every one of the 318 shipped dyes, none of which name a
-       // blend - renders through whatever the install already resolves. A zero
-       // that meant soft light would override sDyeBlend on every install that
-       // had chosen otherwise, and would drag the field-confirmed iris off
-       // kRecolour on load.
+    {  // The one that matters. Zero defers, so a channel decoded from a v18
         CHECK(ChoiceFromByte(0) == Choice::kDefault);
         CHECK(Choice{} == Choice::kDefault);
         CHECK(static_cast<std::uint8_t>(Choice::kDefault) == 0);
@@ -35,15 +28,12 @@ int main() {
         CHECK(static_cast<std::uint8_t>(Choice::kOverlay) == 4);
         CHECK(static_cast<std::uint8_t>(Choice::kColour) == 5);
         CHECK(static_cast<std::uint8_t>(Choice::kLuminosity) == 6);
-        // ⚠ APPENDED PAST THE SIX so no byte already written changes meaning.
+        // Appended past the six so no byte already written changes meaning.
         CHECK(static_cast<std::uint8_t>(Choice::kRecolour) == 7);
         CHECK(kChoiceCount == 8);
     }
 
-    {  // ⚠ AN UNKNOWN BYTE DEFERS, IT IS NOT THE LAST ENUMERATOR. A record
-       // written by a later build carries a choice this one has never heard of,
-       // and the safe reading of that is the behaviour that shipped before
-       // choices existed. Same rule as DyeRamp::ModeFromByte.
+    {  // An unknown byte defers, it is not the last enumerator. A record
         CHECK(ChoiceFromByte(8) == Choice::kDefault);
         CHECK(ChoiceFromByte(99) == Choice::kDefault);
         CHECK(ChoiceFromByte(255) == Choice::kDefault);
@@ -67,16 +57,10 @@ int main() {
         CHECK(ChoiceFromName("recolour") == Choice::kRecolour);
     }
 
-    {  // ⚠⚠ THE INI CANNOT SPELL RECOLOUR, AND THIS IS THE ARM THAT HOLDS IT.
-       // DyeTexture::BlendFromName has never accepted "recolour" and must not
-       // start: an install-wide key naming it would point the ARMOUR walk at a
-       // curve chosen by texture kind. A dye may carry it, sDyeBlend may not,
-       // so both functions have to answer soft light for that word or the
-       // editor would draw one curve while the garment painted another.
+    {  // The INI cannot spell recolour, and this is the arm that holds it.
+       // DyeTexture::BlendFromName has never accepted "recolour" and must not start: an install-wide key naming it
+       // would point the armour walk at a curve chosen by texture kind
         CHECK(ChoiceFromIniName("recolour") == Choice::kSoftLight);
-        // Every unknown spelling lands there too, matching BlendFromName's own
-        // rule, and the row relies on this never returning kDefault: a value
-        // with no entry in the list cannot be drawn.
         CHECK(ChoiceFromIniName("") == Choice::kSoftLight);
         CHECK(ChoiceFromIniName("hardlight") == Choice::kSoftLight);
         CHECK(ChoiceFromIniName("softlight") == Choice::kSoftLight);
@@ -87,38 +71,22 @@ int main() {
         }
     }
 
-    {  // ⚠ AN UNKNOWN SPELLING DEFERS, NEVER REFUSES. A pack written against a
-       // later build loses its blend, not its colour, which is the trade
-       // DyeFromJson already makes for the mode and the rarity. A typo
-       // therefore renders exactly as a dye with no key at all.
+    {  // An unknown spelling defers, never refuses. A pack written against a
         CHECK(ChoiceFromName("softLight") == Choice::kDefault);   // case matters
         CHECK(ChoiceFromName("soft light") == Choice::kDefault);
         CHECK(ChoiceFromName("hardlight") == Choice::kDefault);
         CHECK(ChoiceFromName("") == Choice::kDefault);
     }
 
-    {  // ⚠⚠ BOTH SPELLINGS OF COLOUR, AND THIS CASE ONCE ASSERTED THE BUG.
-       // DyeTexture::BlendFromName has always taken "color" as well as
-       // "colour", because the mod's prose is British and Photoshop's menu is
-       // American. This function missing the alias was a real divergence: an
-       // INI spelling sDyeBlend = color painted kColour while the editor row
-       // resolved kDefault, fell to soft light, and drew a curve the garment
-       // was not using. A test that pinned the wrong answer is worse than no
-       // test, because it defends the defect from the next reader.
+    {  // Both spellings of colour, and this case once asserted the bug.
         CHECK(ChoiceFromName("color") == Choice::kColour);
         CHECK(ChoiceFromName("colour") == Choice::kColour);
         CHECK(ChoiceFromIniName("color") == Choice::kColour);
         CHECK(ChoiceFromIniName("colour") == Choice::kColour);
-        // ⚠ AND THE WRITER STILL SPELLS IT ONE WAY. The name table is indexed
-        // by the stored byte, so the alias may never reach it or one choice
-        // would have two spellings on disk.
         CHECK(NameForChoice(Choice::kColour) == "colour");
     }
 
-    {  // ⚠ kDefault HAS NO SPELLING, and that is what tells the writer to omit
-       // the key entirely rather than to write "default" into a pack file. A
-       // dye that defers must look, on disk, exactly like every dye authored
-       // before this existed.
+    {  // kDefault has no spelling, and that is what tells the writer to omit
         CHECK(NameForChoice(Choice::kDefault).empty());
         CHECK(NameForChoice(Choice::kOverlay) == "overlay");
         // And an out-of-range byte cast in cannot read past the table.

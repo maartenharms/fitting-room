@@ -10,9 +10,7 @@
 #include <set>
 
 namespace OS::ProfileCodec {
-
     namespace {
-
         // The known top-level members. Anything else is a newer build's block
         // and rides in extras, preserved on rewrite.
         constexpr const char* kKnownMembers[] = {
@@ -45,8 +43,6 @@ namespace OS::ProfileCodec {
             return v.isString() ? v.asString() : std::string{};
         }
 
-        // The one shared colour rule, bridged to the overlay pages' Rgb the
-        // same way HairTintFromJsonName bridges it: exactly one parser.
         [[nodiscard]] bool RgbFromJson(const Json::Value& a_value,
                                        OverlayPlan::Rgb& a_out) {
             if (!a_value.isString()) return false;
@@ -81,10 +77,6 @@ namespace OS::ProfileCodec {
                 a_reason = "\"jslot\" is required";
                 return false;
             }
-            // Absent defaults to referenced, the side that never deletes a
-            // file. Present-but-junk is refused: this field decides whether
-            // DeleteCharacter runs, and a guess either leaks a capture or
-            // deletes the player's own export.
             a_out.source = FaceSource::kReferenced;
             if (a_json.isMember("source")) {
                 const auto source = StringOr(a_json, "source");
@@ -97,10 +89,6 @@ namespace OS::ProfileCodec {
                     return false;
                 }
             }
-            // ⚠ REFUSED RATHER THAN CLAMPED. This value ends up painted on the
-            // character, and half of a malformed colour is a colour nobody
-            // chose. Absent is the ordinary case and means the look states no
-            // colour.
             a_out.hairColour.reset();
             if (a_json.isMember("hairColor")) {
                 const auto& hc = a_json["hairColor"];
@@ -121,18 +109,11 @@ namespace OS::ProfileCodec {
                 const auto& flags = a_json["flags"];
                 if (!flags.isIntegral() || flags.asInt64() < 0 ||
                     flags.asInt64() > 15) {
-                    // ApplyTypes has exactly four maskable bits. A value past
-                    // them is a newer or hand-mangled file, and applying HALF
-                    // of an unknown claim is how a second painter slips in.
                     a_reason = "\"flags\" must be an integer 0..15";
                     return false;
                 }
                 a_out.flags = static_cast<std::uint32_t>(flags.asInt64());
             }
-            // Absent defaults to Exported, the folder every profile before
-            // this field existed meant. Present-but-junk is refused for the
-            // apply side's reason: the folder picks the NATIVE, and guessing
-            // dispatches against the wrong one.
             a_out.folder = FaceFolder::kExported;
             if (a_json.isMember("folder")) {
                 const auto folder = StringOr(a_json, "folder");
@@ -169,8 +150,6 @@ namespace OS::ProfileCodec {
                 state.hasNormal = true;
                 state.normal    = a_json["normal"].asString();
             }
-            // A malformed colour decodes to "leave that channel alone", the
-            // same posture as everywhere else a colour comes off disk.
             if (a_json.isMember("tint") && RgbFromJson(a_json["tint"], state.tint)) {
                 state.hasTint = true;
             }
@@ -282,9 +261,6 @@ namespace OS::ProfileCodec {
                 entry.index = static_cast<std::uint32_t>(index.asInt64());
                 if (!seen.insert(entry.index).second) continue;
                 if (!MakeupTypeFromJson(item["type"], entry.type)) continue;
-                // Tint and strength are ONE write on a tint mask (the colour
-                // carries the strength in its top byte), so an entry missing
-                // either half is dropped whole rather than half-applied.
                 if (!RgbFromJson(item["tint"], entry.state.tint)) continue;
                 float strength = 0.0f;
                 if (!FiniteNumber(item["strength"], strength)) continue;
@@ -358,10 +334,6 @@ namespace OS::ProfileCodec {
                 a_reason = "not an object";
                 return false;
             }
-            // ⚠ AN EMPTY STRING IS A VALUE ("no pack, take one off"); only a
-            // MISSING or non-string member is junk. The old required-non-empty
-            // rule is why a default skin could not be captured (user
-            // 2026-08-22, "capture the skin even if it's default").
             if (!a_json.isMember("pack") || !a_json["pack"].isString()) {
                 a_reason = "\"pack\" is required";
                 return false;
@@ -440,7 +412,6 @@ namespace OS::ProfileCodec {
                 drop("skin", 8, "skin");
             }
         }
-
     }  // namespace
 
     bool ParseProfile(const Json::Value& a_root, ProfileParse& a_out,
@@ -466,9 +437,6 @@ namespace OS::ProfileCodec {
             profile.author      = StringOr(a_root, "author");
             profile.description = StringOr(a_root, "description");
 
-            // Same hard gate the presets have: requires is the author's own
-            // opt-in refusal, so a malformed one refuses the file rather than
-            // silently waving the gate open.
             profile.requires_.clear();
             if (a_root.isMember("requires")) {
                 const auto& req = a_root["requires"];
@@ -597,8 +565,6 @@ namespace OS::ProfileCodec {
         if (a_profile.face) {
             Json::Value face(Json::objectValue);
             face["jslot"] = a_profile.face->jslot;
-            // Always explicit: this field decides a deletion, so no reader
-            // should ever have to know the default.
             face["source"] = a_profile.face->source == FaceSource::kCaptured
                                  ? "captured"
                                  : "referenced";
@@ -608,8 +574,6 @@ namespace OS::ProfileCodec {
             if (a_profile.face->folder == FaceFolder::kPresets) {
                 face["folder"] = "presets";
             }
-            // Same rule, same reason: absent stays absent, so a profile
-            // captured before this field resaves unchanged.
             if (a_profile.face->hairColour && a_profile.face->hairColour->set) {
                 const auto& t = *a_profile.face->hairColour;
                 face["hairColor"] =
@@ -722,9 +686,6 @@ namespace OS::ProfileCodec {
         }
 
         if (a_profile.skin) {
-            // Written even for an empty pack: empty is "wears no pack" and
-            // applying it takes one off, so the block has to survive the
-            // round-trip (ParseSkin's rule).
             Json::Value skin(Json::objectValue);
             skin["pack"] = a_profile.skin->pack;
             root["skin"] = std::move(skin);
@@ -752,5 +713,4 @@ namespace OS::ProfileCodec {
         }
         return root;
     }
-
 }  // namespace OS::ProfileCodec

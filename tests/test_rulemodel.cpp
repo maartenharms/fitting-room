@@ -1,5 +1,6 @@
 // Pure-logic tests for the rules data model. No engine, no RE:: types.
 #include "RuleModel.h"
+#include "UndressMask.h"
 
 #include <cstdio>
 
@@ -55,8 +56,7 @@ int main() {
         CHECK(out.EntryFor(OS::kBitBody).style.localFormID == 0x802);
         CHECK(out.EntryFor(OS::kBitFeet).kind == SlotEntry::Kind::kHide);
     }
-    {  // overlay over a DEFAULT outfit yields just the overlay: the kKeep
-       // case, the one that renders over the player's own real gear
+    {  // overlay over a default outfit yields just the overlay: the kKeep
         Overlay ov;
         ov[OS::kBitHead] = hideEntry();
         const auto out = Compose(OS::Outfit{}, ov);
@@ -150,7 +150,6 @@ int main() {
         CHECK(!Matches(c, s, "r1", 0));
     }
     {  // Location: an unset form must not match even a blank keyword entry,
-       // same guard as kCell below
         WorldSnapshot s;
         s.locationKeywords = { FormKey{} };
         Condition c;
@@ -232,14 +231,7 @@ int main() {
         c.kind = ConditionKind::kMounted;
         CHECK(!Matches(c, s, "r1", 0));
     }
-    {  // Casting reads the snapshot's latch like any other boolean, and NEGATE
-       // works on it, which is what "change back out of the robe once I have
-       // stopped casting" is built from.
-       //
-       // ⚠ THE LATCH IS NOT THIS FILE'S JOB. WorldWatch turns "a spell left the
-       // hand" into "cast within the hold window"; by the time it reaches here
-       // it is an ordinary bool, and keeping it that way is what lets the whole
-       // matcher stay pure and testable with no engine.
+    {  // Casting reads the snapshot's latch like any other boolean, and negate
         WorldSnapshot s;
         Condition     c;
         c.kind = ConditionKind::kCasting;
@@ -279,7 +271,7 @@ int main() {
         c.kind = ConditionKind::kCell;
         CHECK(!Matches(c, s, "r1", 0));
     }
-    {  // AllMatch is AND over the list; empty list matches (an always-on rule)
+    {  // AllMatch is and over the list; empty list matches (an always-on rule)
         WorldSnapshot s;
         s.interior = true;
         s.inCombat = true;
@@ -294,6 +286,92 @@ int main() {
         r.conditions[1].negate = true;
         CHECK(!AllMatch(r, s));
         r.conditions.clear();
+        CHECK(AllMatch(r, s));
+    }
+    {  // Or is the creation KIT'S: a clause marked orNext is joined to the
+        WorldSnapshot s;
+        Rule r;
+        r.id = "r1";
+        Condition indoors;
+        indoors.kind = ConditionKind::kInterior;
+        Condition swimming;
+        swimming.kind = ConditionKind::kSwimming;
+        Condition peace;
+        peace.kind   = ConditionKind::kCombat;
+        peace.negate = true;
+
+        indoors.orNext = true;
+        r.conditions   = { indoors, swimming, peace };  // (indoors or swimming) and peace
+
+        s.interior = false; s.swimming = false; s.inCombat = false;
+        CHECK(!AllMatch(r, s));  // neither member of the group
+        s.interior = true;
+        CHECK(AllMatch(r, s));   // the first member
+        s.interior = false; s.swimming = true;
+        CHECK(AllMatch(r, s));   // the second member
+        s.inCombat = true;
+        CHECK(!AllMatch(r, s));  // the group holds, the and after it does not
+        s.swimming = false;
+        CHECK(!AllMatch(r, s));
+
+        // The flag on the last clause joins it to nothing and changes nothing.
+        r.conditions = { peace, indoors };  // indoors.orNext is still true
+        s = WorldSnapshot{};
+        s.interior = true;
+        CHECK(AllMatch(r, s));
+        s.interior = false;
+        CHECK(!AllMatch(r, s));  // a trailing "or" must not read as "or anything"
+
+        // Three in one run, then a second run: (a or b or c) and (d or e).
+        Condition sneaking;
+        sneaking.kind = ConditionKind::kSneaking;
+        Condition mounted;
+        mounted.kind = ConditionKind::kMounted;
+        Condition raining;
+        raining.kind    = ConditionKind::kWeather;
+        raining.weather = WeatherFlag::kRaining;
+        indoors.orNext = true; swimming.orNext = true; sneaking.orNext = false;
+        mounted.orNext = true;
+        r.conditions = { indoors, swimming, sneaking, mounted, raining };
+        s = WorldSnapshot{};
+        s.sneaking = true;
+        CHECK(!AllMatch(r, s));  // first group only
+        s.raining = true;
+        CHECK(AllMatch(r, s));
+        s.sneaking = false;
+        CHECK(!AllMatch(r, s));  // second group only
+
+        // Removing the end of a group closes the group where it stood.
+        {
+            Rule e;
+            Condition a; a.kind = ConditionKind::kInterior; a.orNext = true;
+            Condition b; b.kind = ConditionKind::kSwimming;
+            Condition c; c.kind = ConditionKind::kCombat;
+            e.conditions = { a, b, c };
+            EraseCondition(e, 1);  // (a or b) and c, minus b
+            CHECK(e.conditions.size() == 2);
+            CHECK(!e.conditions[0].orNext);  // a and c, never a or c
+
+            a.orNext = true; b.orNext = true;
+            e.conditions = { a, b, c };      // (a or b or c)
+            EraseCondition(e, 1);
+            CHECK(e.conditions[0].orNext);   // (a or c): b was mid-group
+
+            e.conditions = { a, b, c };
+            EraseCondition(e, 0);            // the head of a group
+            CHECK(e.conditions.size() == 2);
+            CHECK(e.conditions[0].orNext);   // (b or c) is untouched
+            EraseCondition(e, 7);            // out of range is a no-op
+            CHECK(e.conditions.size() == 2);
+        }
+
+        // No flag anywhere is the old and, clause for clause.
+        indoors.orNext = false; swimming.orNext = false;
+        r.conditions = { indoors, swimming };
+        s = WorldSnapshot{};
+        s.interior = true;
+        CHECK(!AllMatch(r, s));
+        s.swimming = true;
         CHECK(AllMatch(r, s));
     }
 
@@ -360,9 +438,6 @@ int main() {
         CHECK(!Matches(vamp, s, "r", 0));
     }
     {  // kRegion is any-of over the snapshot's region list, because one cell
-       // can sit in several overlapping regions at once. An UNSET form must
-       // never match, even against a snapshot carrying regions - the same
-       // guard kLocation and kCell have.
         WorldSnapshot s;
         s.regions = { FormKey{ "Skyrim.esm", 0x1000 }, FormKey{ "Dawnguard.esm", 0x2000 } };
 
@@ -377,7 +452,7 @@ int main() {
         c.form = FormKey{ "Skyrim.esm", 0x1000 };
         CHECK(Matches(c, s, "r", 0));
 
-        // Right id, wrong plugin: FormKey compares BOTH, so this is a miss.
+        // Right id, wrong plugin: FormKey compares both, so this is a miss.
         c.form = FormKey{ "Dragonborn.esm", 0x1000 };
         CHECK(!Matches(c, s, "r", 0));
 
@@ -387,25 +462,14 @@ int main() {
         CHECK(!Matches(c, s, "r", 0));
     }
 
-    {  // ⚠ ONE DEFINITION OF THE THREE-STATE WORD, shared by the editable card
-       // and the Rule Library row. The pack row's comment already said it used
-       // "the same three-state word as an editable card" while spelling the
-       // ternary out for itself a second time, which is the shape a drift takes
-       // before anyone notices it drifted (OS-121).
+    {  // One definition of the three-state word, shared by the editable card
         CHECK(std::string(RuleStateWord(true, true)) == "Active");
         CHECK(std::string(RuleStateWord(true, false)) == "Waiting");
         CHECK(std::string(RuleStateWord(false, false)) == "Off");
-        // ⚠ OFF WINS OVER ACTIVE, and this case is the reason the function is
-        // worth having. A switched-off rule cannot be the winner, so if a stale
-        // active set ever says it is, the row must not answer "Active" and tell
-        // the player a disabled rule is dressing them.
         CHECK(std::string(RuleStateWord(false, true)) == "Off");
     }
 
     {  // ---- the overlay row's hide toggle -------------------------------
-       // ⚠ The Rules overlay row hides and shows a slot with the same click
-       // now (user 2026-08-27), so the toggle has to be reversible the way
-       // Outfit.h's ToggleHideSlot is. These hold the round trips it promises.
         {  // Nothing there: one click puts a hide on it, another takes it off.
             Overlay ov;
             ToggleOverlayHide(ov, 2);
@@ -415,12 +479,7 @@ int main() {
             ToggleOverlayHide(ov, 2);
             CHECK(ov.empty());
         }
-        {  // ⚠⚠ THE STYLE SURVIVES THE ROUND TRIP. Before the row-wide click
-           // the icon simply refused to touch a styled slot; now that the whole
-           // row toggles, a hide that dropped the key would throw a style the
-           // player picked away on one click.
-            // ⚠ Hoisted, because a braced init inside CHECK() splits on its
-            // comma and the macro reads two arguments.
+        {  // The style survives the round trip. Before the row-wide click
             const OS::StyleRefKey picked{ "Markynaz.esl", 0x801 };
             Overlay               ov;
             ov[16] = styleEntry("Markynaz.esl", 0x801);
@@ -431,10 +490,7 @@ int main() {
             CHECK(ov[16].kind == SlotEntry::Kind::kStyle);
             CHECK(ov[16].style == picked);
         }
-        {  // ⚠ A "Shown" carries no key, so showing it again lands on no
-           // override rather than back on Shown. Two deliberate clicks, and the
-           // row says what it ended up as after each; pinned here so the
-           // asymmetry is a decision rather than a surprise.
+        {
             Overlay ov;
             ov[1] = SlotEntry{ SlotEntry::Kind::kPassthrough, {} };
             ToggleOverlayHide(ov, 1);
@@ -447,16 +503,90 @@ int main() {
             ToggleOverlayHide(ov, OS::kBitCount);
             CHECK(ov.empty());
         }
-        {  // ⚠ AND A COVERED KEY IS STILL NOT A DIFFERENCE. SameOverlay
-           // delegates to SlotDiffers exactly so a hide carrying a stale style
-           // cannot turn a no-change into a re-apply plus a refresh, and the
-           // toggle above is now a source of such hides.
+        {  // And a covered key is still not a difference. SameOverlay
             Overlay bare;
             bare[16] = hideEntry();
             Overlay covered;
             covered[16] = SlotEntry{ SlotEntry::Kind::kHide,
                                      OS::StyleRefKey{ "Markynaz.esl", 0x801 } };
             CHECK(SameOverlay(bare, covered));
+        }
+    }
+
+    {
+        using namespace OS::Undress;
+        const std::uint32_t body  = 1u << OS::kBitBody;
+        const std::uint32_t hands = 1u << OS::kBitHands;
+        const std::uint32_t feet  = 1u << OS::kBitFeet;
+        const std::uint32_t cloak = 1u << OS::kBitCloak;
+
+        {  // a mod's unequip strips exactly the slots the piece covered
+            CHECK(OnUnequip(0, body | hands, false, true) == (body | hands));
+        }
+        {  // strips accumulate across pieces
+            CHECK(OnUnequip(body, feet, false, true) == (body | feet));
+        }
+        {  // taking a piece off inside an item menu is the player's own act, so
+           // it strips nothing and it leaves a standing strip alone
+            CHECK(OnUnequip(0, body, true, true) == 0);
+            CHECK(OnUnequip(feet, body, true, true) == feet);
+        }
+        {  // the setting off: nothing is ever stripped
+            CHECK(OnUnequip(0, body, false, false) == 0);
+        }
+        {  // the way back is per slot: anything real in a slot returns it
+            CHECK(Reconcile(body | hands | feet, hands) == (body | feet));
+            CHECK(Reconcile(0, body) == 0);
+        }
+        {  // a swap whose events arrive equip first still nets out, because
+           // the deferred read sees the slot full and clears the stale bit for
+           // good instead of masking it for one frame
+            std::uint32_t s = 0;
+            s = Reconcile(s, body);
+            s = OnUnequip(s, body, false, true);
+            s = Reconcile(s, body);
+            CHECK(s == 0);
+        }
+        {  // a stripped slot's style stops drawing, its neighbours keep theirs
+            OS::Outfit o;
+            o.SetStyle(OS::kBitBody, OS::StyleRefKey{ "A.esp", 0x800 });
+            o.SetStyle(OS::kBitFeet, OS::StyleRefKey{ "A.esp", 0x801 });
+            const auto out = Apply(o, body);
+            CHECK(out.EntryFor(OS::kBitBody).kind == SlotEntry::Kind::kPassthrough);
+            CHECK(out.EntryFor(OS::kBitFeet).kind == SlotEntry::Kind::kStyle);
+            CHECK(out.EntryFor(OS::kBitFeet).style.localFormID == 0x801);
+        }
+        {  // a hide is left alone: over an empty real slot it draws the same
+           // nothing a passthrough would, and keeping it keeps the key it covers
+            OS::Outfit o;
+            o.SetStyle(OS::kBitBody, OS::StyleRefKey{ "A.esp", 0x800 });
+            o.SetHide(OS::kBitBody);
+            const auto out = Apply(o, body);
+            CHECK(out.EntryFor(OS::kBitBody).kind == SlotEntry::Kind::kHide);
+            CHECK(out.EntryFor(OS::kBitBody).style.localFormID == 0x800);
+        }
+        {  // The mask is an edge, not a state. A cloak styled onto a slot no
+           // real item ever sat in has no unequip behind it, so it survives
+           // however empty the real slot is
+            OS::Outfit o;
+            o.SetStyle(OS::kBitCloak, OS::StyleRefKey{ "A.esp", 0x802 });
+            const std::uint32_t stripped = Reconcile(OnUnequip(0, body, false, true), 0);
+            CHECK((stripped & cloak) == 0);
+            const auto out = Apply(o, stripped);
+            CHECK(out.EntryFor(OS::kBitCloak).kind == SlotEntry::Kind::kStyle);
+        }
+        {  // Touches lets the caller skip the copy when the mask changes nothing
+            OS::Outfit o;
+            o.SetStyle(OS::kBitBody, OS::StyleRefKey{ "A.esp", 0x800 });
+            CHECK(!Touches(o, 0));
+            CHECK(Touches(o, body));
+            CHECK(!Touches(o, hands));
+        }
+        {  // bits past the slot range are ignored, not shifted into
+            OS::Outfit o;
+            o.SetStyle(OS::kBitBody, OS::StyleRefKey{ "A.esp", 0x800 });
+            const auto out = Apply(o, 0xFFFFFFFFu);
+            CHECK(out.EntryFor(OS::kBitBody).kind == SlotEntry::Kind::kPassthrough);
         }
     }
 

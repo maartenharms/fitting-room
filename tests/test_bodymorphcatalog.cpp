@@ -1,24 +1,3 @@
-// Pure-logic tests for reading the installed body's slider vocabulary
-// (BodyMorphCatalogParse.h). No engine, no filesystem, no XML library: the
-// input is a string and the output is what the Shape page draws.
-//
-// Three cases carry this file, and every one of them was measured off the
-// reference load order rather than imagined.
-//
-// The malformed attribute is the first. Caliente's own shipped CBBE.xml
-// contains `name="Hips"displayname="Size"` with no space between the
-// attributes. A conforming parser rejects the document, and rejecting it drops
-// all thirteen CBBE categories at once, which on screen looks like "this body
-// has no sliders" rather than like a parse error.
-//
-// The entity is the second. UBE ships slider names carrying &gt;, and the name
-// SetMorph wants is the decoded one, so a page built on the raw text would push
-// morph names no body has and move nothing.
-//
-// The filter is the third. Five bodies' category files are installed side by
-// side here, and a morph name the built body lacks is stored by RaceMenu
-// without complaint and does nothing at all. A control that silently does
-// nothing is the failure this whole file exists to prevent.
 #include "BodyMorphCatalogParse.h"
 
 #include <cstdio>
@@ -37,7 +16,6 @@ static int g_failures = 0;
     } while (0)
 
 namespace {
-
     using namespace OS::BodyMorphCatalogParse;
 
     [[nodiscard]] const Category* Find(const std::vector<Category>& a_cats,
@@ -61,7 +39,6 @@ namespace {
         }
         return nullptr;
     }
-
 }  // namespace
 
 int main() {
@@ -86,7 +63,7 @@ int main() {
         CHECK(CountSliders(cats) == 3);
     }
 
-    {  // ⚠ THE MALFORMED ATTRIBUTE, copied from the shipped CBBE.xml. The
+    {
        // missing space costs that attribute at worst, never the file.
         const std::string_view xml = R"(<SliderCategories>
   <Category name="Hips">
@@ -103,8 +80,7 @@ int main() {
         CHECK(FindSlider(cats, "HipForward")->display == "Forward");
     }
 
-    {  // ⚠ THE ENTITY. UBE's names really do carry these, and the decoded name
-       // is the one SetMorph wants.
+    {  // The entity. UBE's names really do carry these, and the decoded name
         const std::string_view xml = R"(<SliderCategories>
   <Category name="Upper Torso">
     <Slider name="NeckSize__HEAD&gt;" displayname="Neck Size" />
@@ -146,9 +122,6 @@ int main() {
     }
 
     {  // An empty category is a heading with no controls, so it is dropped.
-       // A slider outside any category is dropped too: BodySlide would not
-       // show it either, and inventing a home for it puts controls on the page
-       // the body's own tool hides.
         const auto cats = ParseCategories(
             R"(<SliderCategories><Slider name="Loose" /><Category name="Empty"></Category><Category name="Real"><Slider name="R" /></Category></SliderCategories>)");
         CHECK(cats.size() == 1);
@@ -193,7 +166,7 @@ int main() {
         CHECK(names.contains("Waist n|p"));
         CHECK(!names.contains("SkinnyMorph"));
         CHECK(!names.contains("BrowsUV"));
-        // ⚠ The named set only. Reading a whole file's sliders would drag in
+        // The named set only. Reading a whole file's sliders would drag in
         // every outfit project's names and defeat the filter.
         CHECK(!names.contains("OutfitOnly"));
 
@@ -217,7 +190,7 @@ int main() {
         CHECK(ParsePresetSet("", "UBE Necoco V2").empty());
     }
 
-    {  // ⚠ THE FILTER. A morph the built body lacks is stored by RaceMenu and
+    {  // The filter. A morph the built body lacks is stored by RaceMenu and
        // moves nothing, so a control for it is worse than no control.
         const std::vector<Category> cats{
             Category{ "Breasts", false, { { "Breasts", "Size" }, { "Ghost", "Ghost" } } },
@@ -229,9 +202,6 @@ int main() {
         CHECK(kept[0].sliders.size() == 1);
         CHECK(kept[0].sliders[0].name == "Breasts");
 
-        // ⚠ An empty available set means the built body could not be worked
-        // out, and everything is kept. Too much is recoverable; nothing looks
-        // broken.
         CHECK(KeepAvailable(cats, {}).size() == 2);
         CHECK(CountSliders(KeepAvailable(cats, {})) == 3);
     }
@@ -255,7 +225,7 @@ int main() {
         CHECK(merged[0].name == "Boobs");
     }
 
-    {  // Search reads what the user can see, and the raw name as well: a body
+    {
        // that calls six different controls "Size" is otherwise unsearchable.
         const SliderEntry s{ "MuscleAbs", "Abs" };
         CHECK(Matches(s, ""));
@@ -265,11 +235,7 @@ int main() {
         CHECK(!Matches(s, "butt"));
     }
 
-    {  // ⚠ THE SAVE FORMAT IS BODYSLIDE'S, WHICH IS ALSO SAM'S. Screen Archer
-       // Menu's own BodyMorphs.yaml points its save and load at
-       // Data\CalienteTools\BodySlide\SliderPresets with ext .xml, so a file in
-       // this shape is readable by SAM, BodySlide and OBody without any of them
-       // knowing Fitting Room exists.
+    {  // The save format is BODYSLIDE'S, which is also SAM'S. Screen Archer
         const std::vector<std::pair<std::string, float>> values{
             { "Breasts", 0.7f },
             { "Untouched", 0.0f },
@@ -284,8 +250,6 @@ int main() {
         CHECK(xml.find("name=\"Breasts\" size=\"small\" value=\"70\"") != std::string::npos);
         CHECK(xml.find("name=\"Breasts\" size=\"big\" value=\"70\"") != std::string::npos);
         CHECK(xml.find("value=\"-25\"") != std::string::npos);
-        // ⚠ Zeroes are omitted, or loading the preset in SAM would stamp a zero
-        // over every slider the user had not touched.
         CHECK(xml.find("Untouched") == std::string::npos);
         // The name is escaped on the way out and decoded on the way back in.
         CHECK(xml.find("name=\"A&amp;B\"") != std::string::npos);

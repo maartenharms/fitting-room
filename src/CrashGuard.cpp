@@ -10,7 +10,6 @@
 #include <string>
 
 namespace OS::CrashGuard {
-
     namespace {
         const auto kDir      = BuildChannel::DataRoot();
         const auto kPending  = BuildChannel::DataPath("pending_preview.txt");
@@ -99,7 +98,7 @@ namespace OS::CrashGuard {
             key = g_previewing;
         }
         if (key.Empty()) {
-            return;  // not a style preview (editor open, quick-switch, load) - nothing to blame
+            return;
         }
         WritePending(key);
         g_markerLive = true;
@@ -124,5 +123,4 @@ namespace OS::CrashGuard {
         std::scoped_lock l(g_mutex);
         return g_crashers.size();
     }
-
 }  // namespace OS::CrashGuard

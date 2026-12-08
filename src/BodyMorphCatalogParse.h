@@ -10,31 +10,8 @@
 #include <utility>
 #include <vector>
 
-// Reading the installed body's own slider vocabulary out of BodySlide's files.
-//
-// ⚠ THE BODY AUTHOR SHIPS THE VOCABULARY AND THAT IS WHY THIS FEATURE IS
-// POSSIBLE AT ALL. A hand-written table of morph names cannot work: the names
-// are per body and per author, and the reference load order's UBE build alone
-// exposes 216 of them with names like "Upper_TorsoSize n|p" and "Thicc
-// forearms". What every body DOES ship is a SliderCategories file grouping
-// those names under headings a person wrote, with a display name each. Reading
-// that gets a SAM-shaped page on any body, including ones that do not exist
-// yet, with nothing curated by us.
-//
-// ⚠ TOLERANT BY NECESSITY, NOT BY PREFERENCE. These files are hand-maintained
-// and some shipped ones are not well-formed XML: CBBE's own CBBE.xml contains
-// `name="Hips"displayname="Size"` with no space between the attributes, which a
-// conforming parser rejects, and rejecting it drops every CBBE category at
-// once. BodySlideCatalog.cpp runs those files through tinyxml2 and counts the
-// failure in rejectedFiles, which is the same bug sitting quietly one module
-// over. So this scans tags rather than parsing a document, and a malformed
-// attribute costs that attribute instead of the file.
-//
-// Pure string work on purpose: no engine type, no filesystem, so the awkward
-// half is covered by tests/test_bodymorphcatalog.cpp and the disk walk in
-// BodyMorphCatalog.cpp stays thin enough to read.
+// Reading the installed body's own slider vocabulary out of BodySlide's files
 namespace OS::BodyMorphCatalogParse {
-
     // A name longer than this is a corrupt file rather than a slider.
     inline constexpr std::size_t kMaxNameBytes = 256;
     // Enough for the largest real body several times over. UBE's category files
@@ -58,10 +35,7 @@ namespace OS::BodyMorphCatalogParse {
     };
 
     namespace detail {
-
-        // XML's five predefined entities. UBE's slider names really do carry
-        // them: "NeckSize__HEAD&gt;" is a slider, and the name SetMorph wants is
-        // the decoded one.
+        // XML's five predefined entities
         [[nodiscard]] inline std::string Decode(std::string_view a_text) {
             std::string out;
             out.reserve(a_text.size());
@@ -103,9 +77,7 @@ namespace OS::BodyMorphCatalogParse {
             bool             selfClosing{ false };
         };
 
-        // The next tag at or after a_from. Quotes are respected so a > inside an
-        // attribute value cannot end the tag early, which matters because slider
-        // names contain them.
+        // The next tag at or after a_from
         [[nodiscard]] inline bool NextTag(std::string_view a_text, std::size_t a_from,
                                           Tag& a_out) {
             while (true) {
@@ -161,10 +133,7 @@ namespace OS::BodyMorphCatalogParse {
             }
         }
 
-        // ⚠ FINDS AN ATTRIBUTE WITHOUT REQUIRING THE SPACE BEFORE IT. The whole
-        // reason this file scans instead of parses: a shipped CBBE.xml writes
-        // `name="Hips"displayname="Size"`, so the character before the attribute
-        // name may be a quote rather than whitespace.
+        // Finds an attribute without requiring the space before it
         [[nodiscard]] inline std::string Attr(std::string_view a_attrs,
                                               std::string_view a_key) {
             for (std::size_t i = 0; i + a_key.size() < a_attrs.size();) {
@@ -215,14 +184,9 @@ namespace OS::BodyMorphCatalogParse {
             });
             return v == "true" || v == "1";
         }
-
     }  // namespace detail
 
-    // Categories out of one SliderCategories file.
-    //
-    // A Slider outside any Category is dropped rather than collected into an
-    // "Other" bucket: BodySlide itself would not show it, and inventing a home
-    // for it here would put sliders on the page that the body's own tool hides.
+    // Categories out of one SliderCategories file
     [[nodiscard]] inline std::vector<Category> ParseCategories(std::string_view a_text) {
         std::vector<Category> out;
         detail::Tag           tag;
@@ -264,14 +228,7 @@ namespace OS::BodyMorphCatalogParse {
         return out;
     }
 
-    // The morph names one slider set actually carries.
-    //
-    // ⚠ hidden AND uv SLIDERS ARE DROPPED. A hidden slider is one the body
-    // author does not want touched directly, and a uv slider moves texture
-    // coordinates rather than vertices, so neither belongs on a page of body
-    // shape. BodySlide draws neither.
-    //
-    // a_setName empty means take every set in the file.
+    // The morph names one slider set actually carries. hidden and uv sliders are dropped
     [[nodiscard]] inline std::set<std::string> ParseSliderSetNames(
         std::string_view a_text, std::string_view a_setName) {
         std::set<std::string> out;
@@ -318,25 +275,9 @@ namespace OS::BodyMorphCatalogParse {
     }
 
     // ---- BodySlide preset XML, which is also SAM's save format -------------
-    //
-    // ⚠ SCREEN ARCHER MENU SAVES AND LOADS BODY MORPHS AS BODYSLIDE PRESET XML.
-    // Its sam/menu/BodyMorphs.yaml points SaveBodyMorphs and LoadBodyMorphs at
-    // Data\CalienteTools\BodySlide\SliderPresets with ext .xml. So writing that
-    // format is not an integration with SAM, it IS the integration: a file in
-    // that shape is readable by SAM, by BodySlide itself and by OBody, and no
-    // bespoke format buys anything over it.
-    //
-    // ⚠ THE FILE IS IN PERCENT AND WE WORK IN FRACTIONS. BodySlide writes
-    // value="70" where RaceMenu's SetMorph wants 0.7, and SAM's own slider runs
-    // -100..200 for the same reason. Convert at this boundary and nowhere else.
     inline constexpr float kPercentPerUnit = 100.0f;
 
-    // ⚠ big WINS AND small IS THE FALLBACK. A BodySlide preset carries a value
-    // for each weight endpoint, and an overlay has one number. Presets Fitting
-    // Room writes set both to the same thing, which is what SAM's own Save
-    // Weight "Both" does, so this only has to choose for foreign files; taking
-    // the big end matches what a character at weight 100 is wearing and is a
-    // defined answer where averaging would invent a third value.
+    // big wins and small is the fallback
     [[nodiscard]] inline std::vector<std::pair<std::string, float>> ParsePresetSliders(
         std::string_view a_text, std::string_view a_presetName) {
         std::vector<std::pair<std::string, float>> out;
@@ -389,13 +330,7 @@ namespace OS::BodyMorphCatalogParse {
         return out;
     }
 
-    // The document Fitting Room writes. Both endpoints get the same value, so a
-    // shape looks the same at every weight, which is what an overlay means.
-    //
-    // ⚠ ZERO VALUES ARE OMITTED. A preset is a set of edits, and writing every
-    // untouched slider as 0 would make a two-slider shape a 400-line file that
-    // also stamps a zero over anything already on the character when SAM loads
-    // it.
+    // The document Fitting Room writes
     [[nodiscard]] inline std::string BuildPresetXml(
         std::string_view a_presetName, std::string_view a_setName,
         const std::vector<std::pair<std::string, float>>& a_values) {
@@ -438,8 +373,7 @@ namespace OS::BodyMorphCatalogParse {
         return out;
     }
 
-    // A file name that cannot escape its folder or upset Windows. Presets are
-    // named by the user and the name reaches the filesystem.
+    // A file name that cannot escape its folder or upset Windows
     [[nodiscard]] inline std::string SafeFileStem(std::string_view a_name) {
         std::string out;
         out.reserve(a_name.size());
@@ -462,19 +396,7 @@ namespace OS::BodyMorphCatalogParse {
         return out;
     }
 
-    // Drop every slider the built body does not have, and every category left
-    // empty by that.
-    //
-    // ⚠ THIS IS THE WHOLE REASON THE SLIDER SET IS READ AT ALL. Several bodies'
-    // category files are installed side by side (the reference load order has
-    // CBBE, 3BA, HIMBO, TNG and UBE), and a morph name the body lacks is stored
-    // by RaceMenu without complaint and moves nothing. Unfiltered, the page
-    // would offer hundreds of controls that silently do nothing, which is worse
-    // than offering none.
-    //
-    // An EMPTY available set means "we could not work out which body is built",
-    // and everything is kept. A page listing too much is recoverable; a page
-    // listing nothing looks broken.
+    // Drop every slider the built body does not have, and every category left empty by that
     [[nodiscard]] inline std::vector<Category> KeepAvailable(
         const std::vector<Category>& a_categories,
         const std::set<std::string>& a_available) {
@@ -499,12 +421,8 @@ namespace OS::BodyMorphCatalogParse {
         return out;
     }
 
-    // Merge the categories of several files, keeping first-seen order and
-    // dropping a slider already placed by an earlier file.
-    //
-    // ⚠ FIRST FILE WINS A SLIDER, not last. Two bodies installed together will
-    // both claim common names like "Breasts", and the alternative to a rule is
-    // the same control appearing under two headings.
+    // Merge the categories of several files, keeping first-seen order and dropping a slider already placed by an
+    // earlier file
     [[nodiscard]] inline std::vector<Category> Merge(
         const std::vector<std::vector<Category>>& a_files) {
         std::vector<Category> out;
@@ -531,10 +449,6 @@ namespace OS::BodyMorphCatalogParse {
         return out;
     }
 
-    // Case-insensitive substring match over what the user can actually read.
-    // The raw morph name is searched too, because a body's display names are
-    // sometimes bare ("Size" appears under six headings) and the underlying name
-    // is the only thing that tells two of them apart.
     [[nodiscard]] inline bool Matches(const SliderEntry& a_slider,
                                       std::string_view    a_search) {
         if (a_search.empty()) {
@@ -559,5 +473,4 @@ namespace OS::BodyMorphCatalogParse {
         }
         return n;
     }
-
 }  // namespace OS::BodyMorphCatalogParse

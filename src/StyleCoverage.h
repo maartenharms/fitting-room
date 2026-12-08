@@ -1,26 +1,13 @@
 #pragma once
 
-// PCH.h explicitly, matching every other engine-type-using header here
-// (StyleRef.h, REAugments.h, ...): the build's per-target PCH makes it
-// redundant inside this project, but a header naming RE:: types must not
-// depend on its includer's include order to compile.
 #include "PCH.h"
+
+#include "SlotClaims.h"
 
 #include <cstdint>
 
 namespace OS {
-
-    // Every biped slot a style ARMO puts geometry on. The ARMO's own slot
-    // mask is the DECLARED coverage; each ARMA carries its own, and they
-    // routinely differ (a cuirass declaring 32 whose armature also owns 34 -
-    // the OS-83 case). Both matter, because it is the union that decides
-    // which slots the engine's staging actually takes over.
-    //
-    // Within BipedHooks.cpp this keeps the styling passes and the worn-mask
-    // shim from disagreeing about what a style covers; the editor's claims
-    // cache needs the identical computation. ONE definition shared by all of
-    // them - two copies that could drift is exactly the bug class this
-    // exists to close.
+    // Every biped slot a style ARMO puts geometry on
     [[nodiscard]] inline std::uint32_t StyleCoverageOf(RE::TESObjectARMO* a_armo) {
         if (!a_armo) {
             return 0;
@@ -34,4 +21,18 @@ namespace OS {
         return coverage;
     }
 
+    // The editor's narrower answer, for row locks and evictions only
+    [[nodiscard]] inline std::uint32_t StyleClaimCoverageOf(RE::TESObjectARMO* a_armo,
+                                                           std::uint32_t      a_rowBit) {
+        if (!a_armo) {
+            return 0;
+        }
+        std::uint32_t armaUnion = 0;
+        for (auto* arma : a_armo->armorAddons) {
+            if (arma) {
+                armaUnion |= arma->GetSlotMask().underlying();
+            }
+        }
+        return ClaimCoverage(a_armo->GetSlotMask().underlying(), armaUnion, a_rowBit);
+    }
 }  // namespace OS

@@ -1,4 +1,5 @@
 #include "BodyMorphPresets.h"
+#include "BuildChannel.h"
 
 #include "BodyMorphCatalogParse.h"
 
@@ -9,19 +10,12 @@
 #include <sstream>
 
 namespace OS::BodyMorphPresets {
-
     namespace {
-
         namespace parse = BodyMorphCatalogParse;
 
         // Fitting Room's own shapes.
-        const std::filesystem::path kHome{ "Data/SKSE/Plugins/FittingRoom/BodyShapes" };
+        const std::filesystem::path kHome{ BuildChannel::DataPath("BodyShapes") };
 
-        // ⚠ A SUBFOLDER RATHER THAN SliderPresets ITSELF. SAM's folder browser
-        // walks into subfolders, BodySlide scans recursively, and one named
-        // folder keeps an export identifiable and removable. Dropping files
-        // loose beside a user's own presets is how an export becomes permanent
-        // by accident.
         const std::filesystem::path kExport{
             "Data/CalienteTools/BodySlide/SliderPresets/Fitting Room"
         };
@@ -62,8 +56,6 @@ namespace OS::BodyMorphPresets {
             return out.good();
         }
 
-        // The Preset name inside a file, which is what SAM and BodySlide show.
-        // The stem is only how we find it again.
         [[nodiscard]] std::string FirstPresetName(std::string_view a_text) {
             parse::detail::Tag tag;
             std::size_t        at = 0;
@@ -87,7 +79,6 @@ namespace OS::BodyMorphPresets {
             }
             return {};
         }
-
     }  // namespace
 
     void Reload() {
@@ -166,12 +157,11 @@ namespace OS::BodyMorphPresets {
         if (!WriteFile(kHome / (stem + ".xml"), xml)) {
             return false;
         }
-        // ⚠ AN EXISTING EXPORT IS REWRITTEN TOO, not left stale. Saving over a
-        // shape the user had already sent to SAM and leaving SAM's copy on the
-        // old values is the kind of divergence nobody would think to check for.
         std::error_code ec;
         if (std::filesystem::exists(kExport / (stem + ".xml"), ec) && !ec) {
-            WriteFile(kExport / (stem + ".xml"), xml);
+            if (!WriteFile(kExport / (stem + ".xml"), xml)) {
+                spdlog::warn("BodyShapes: couldn't refresh the exported copy of '{}'.", a_name);
+            }
         }
         spdlog::info("BodyShapes: saved '{}' ({} slider(s), set '{}').", a_name,
                      a_values.size(), a_set.empty() ? "(unknown)" : a_set);
@@ -220,5 +210,4 @@ namespace OS::BodyMorphPresets {
             a_library.shapes, [&](const Shape& a_s) { return a_s.id == a_id; });
         return at == a_library.shapes.end() ? nullptr : &*at;
     }
-
 }  // namespace OS::BodyMorphPresets

@@ -1,7 +1,4 @@
-// The body mesh key, which is what lets a race's skin and a BodySlide slider
-// set be compared at all. The two sources spell the same mesh differently, so
-// every case below is really the same question: do these two spellings reduce
-// to the same body?
+// The body mesh key, which is what lets a race's skin and a BodySlide slider set be compared at all
 #include "BodyMeshPath.h"
 
 #include <cstdlib>
@@ -15,9 +12,6 @@ namespace {
 int main() {
     using namespace OS;
 
-    // ---- the case the whole feature rests on ------------------------------
-    // What the engine hands back for a vanilla-pathed body, against what
-    // BodySlide says it builds. These must meet.
     {
         const auto fromActor =
             BodyMeshKey("actors\\character\\character assets\\femalebody_1.nif");
@@ -36,10 +30,6 @@ int main() {
         CHECK(BodyMeshKeysComparable(ube, cbbe));
     }
 
-    // ---- the weight suffix ------------------------------------------------
-    // ⚠ _0 and _1 are the same body. The engine names one weight, BodySlide
-    // names the pair, and keeping the suffix would make every honest match fail
-    // and hide the entire list.
     {
         CHECK(BodyMeshKey("a\\femalebody_0.nif") == BodyMeshKey("a\\femalebody_1.nif"));
         CHECK(BodyMeshKey("a\\femalebody_1.nif") == BodyMeshKey("a\\femalebody"));
@@ -67,10 +57,6 @@ int main() {
               BodyMeshKey("actors\\femalebody_1.nif"));
     }
 
-    // ---- unknown is unknown, never "matches nothing" ----------------------
-    // ⚠ Every caller fails open on an empty key. A set with no OutputFile tells
-    // us nothing about which body it builds, and a race whose skin could not be
-    // read tells us nothing about the character.
     {
         CHECK(BodyMeshKey("").empty());
         CHECK(BodyMeshKey("meshes\\actors", "").empty());

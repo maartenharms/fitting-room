@@ -1,18 +1,3 @@
-// Pure-logic tests for the Shape overlay's decision layer (ShapeOverlay.h). No
-// engine, no RE:: types - just what the page decides to push at RaceMenu and
-// what it reads back out again.
-//
-// Two of these cases carry the file, and both fail silently in the field.
-//
-// The first is the identity write. A control dragged away and put back has to
-// REMOVE its override, not store 1.0, because a stored identity leaves a
-// Fitting Room key on a bone forever: nothing looks wrong on screen, and the
-// evidence only surfaces in somebody else's VisitNodes or in RaceMenu's own
-// co-save months later.
-//
-// The second is the pairing. Every paired control writes both sides, so a plan
-// that quietly emits one bone gives a character with one big hand, which reads
-// as a skeleton or mesh problem rather than as our bug.
 #include "ShapeOverlay.h"
 
 #include <cstdio>
@@ -30,7 +15,6 @@ static int g_failures = 0;
     } while (0)
 
 namespace {
-
     using namespace OS::ShapeOverlay;
 
     [[nodiscard]] std::size_t IndexOf(std::string_view a_id) {
@@ -61,7 +45,6 @@ namespace {
         }
         return n;
     }
-
 }  // namespace
 
 int main() {
@@ -79,12 +62,8 @@ int main() {
             const auto& s = kSliders[i];
             CHECK(s.id && *s.id);
             CHECK(s.label && *s.label);
-            // Every control's key has to be in the translations file, and
-            // redeploy.ps1 -VerifyOnly refuses a build whose keys are missing
-            // from the winning slot. The prefix is what makes them findable
-            // there, and a key that is only the prefix is a copy-paste.
-            CHECK(std::string_view{ s.key }.starts_with("$FR_Shape_"));
-            CHECK(std::string_view{ s.key } != "$FR_Shape_");
+            CHECK(std::string_view{ s.key }.starts_with("$MFR_Shape_"));
+            CHECK(std::string_view{ s.key } != "$MFR_Shape_");
             CHECK(s.bones[0] && *s.bones[0]);
             CHECK(s.minScale < s.maxScale);
             CHECK(s.minScale <= kDefaultScale && kDefaultScale <= s.maxScale);
@@ -93,8 +72,6 @@ int main() {
     }
 
     {  // Ids and keys are unique. Ids key the logs, and a duplicate would make
-       // two controls indistinguishable in the one place we get to see a field
-       // report from; a duplicate key would draw one label on two rows.
         for (std::size_t i = 0; i < kSliderCount; ++i) {
             for (std::size_t j = i + 1; j < kSliderCount; ++j) {
                 CHECK(std::string_view{ kSliders[i].id } !=
@@ -132,7 +109,7 @@ int main() {
         CHECK(!AnyAdjusted(DefaultValues()));
     }
 
-    {  // ⚠ THE IDENTITY WRITE. Dragging to a value and back has to leave
+    {  // The identity write. Dragging to a value and back has to leave
        // nothing behind, including from the float noise a drag lands on.
         auto values   = DefaultValues();
         values[head]  = 1.0f + (kDefaultEpsilon * 0.5f);
@@ -144,14 +121,12 @@ int main() {
         const auto p2 = BuildPlan(values);
         CHECK(CountWrites(p2) == 0);
 
-        // Just outside the epsilon is a real edit, or the control has a dead
-        // band the user can feel.
         values[head]  = 1.0f + (kDefaultEpsilon * 4.0f);
         const auto p3 = BuildPlan(values);
         CHECK(CountWrites(p3) == 1);
     }
 
-    {  // ⚠ THE PAIRING. One value, both sides, same number.
+    {  // The pairing. One value, both sides, same number.
         auto values    = DefaultValues();
         values[hands]  = 1.10f;
         const auto plan = BuildPlan(values);
@@ -224,10 +199,6 @@ int main() {
     }
 
     {  // A bone with no override under our key reads as untouched, and a
-       // reading flagged absent is ignored even if it carries a number. That
-       // second half matters: HasNodeTransformScale is the question, and
-       // GetNodeTransformScale on a bone with no override returns whatever it
-       // returns.
         std::vector<Reading> readings{
             Reading{ "NPC Head [Head]", 0.5f, false },
         };
@@ -255,9 +226,6 @@ int main() {
     }
 
     {  // A stored override wider than our range is clamped on the way in, not
-       // dropped. Another mod's key cannot reach here, but an older build of
-       // ours with a wider range can, and a control showing an unreachable
-       // value is one the user cannot move.
         std::vector<Reading> readings{
             Reading{ "NPC Head [Head]", 3.0f, true },
         };

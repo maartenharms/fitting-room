@@ -21,7 +21,7 @@ namespace {
 int main() {
     using namespace OS::OverlayTransform;
 
-    {  // Quantise: three decimals, one for rotation, clamped, signed zero folded.
+    {
         const auto q = Quantise(Transform{ 0.12345f, -0.00049f, 1.23456f, 15.04f });
         CHECK(Near(q.offsetX, 0.123f, 1e-6f));
         CHECK(q.offsetY == 0.0f && !std::signbit(q.offsetY));
@@ -65,7 +65,7 @@ int main() {
         CHECK(StemOf(path) == stem);
         CHECK(StemOf("Actors\\Character\\Overlays\\Default.dds").empty());
     }
-    {  // The probe's verdict: the four readings a field log carried 2026-08-18.
+    {
         const std::string exp = "FittingRoom\\baked\\8e1499e005ff91fd.dds";
         // The engine names the load with the 'textures\' root and any case.
         CHECK(ProbeVerdict(exp, "textures\\FittingRoom\\BAKED\\8e1499e005ff91fd.dds", 2048,
@@ -75,8 +75,6 @@ int main() {
         // Our path, the engine's stand-in.
         CHECK(ProbeVerdict(exp, "textures\\FittingRoom\\baked\\8e1499e005ff91fd.dds", 4, 4) ==
               Probe::kPlaceholder);
-        // The drag texture, whatever size it took: a drag was live, no verdict
-        // on the file at all.
         CHECK(ProbeVerdict(exp, "FittingRoom\\baked\\transient\\1048576|Face [Ovl0]", 1024,
                            1024) == Probe::kInProgress);
         CHECK(ProbeVerdict(exp, "fittingroom/baked/TRANSIENT/x", 0, 0) == Probe::kInProgress);
@@ -93,7 +91,7 @@ int main() {
         CHECK(Fnv1a64("") == 0xcbf29ce484222325ull);
         CHECK(Fnv1a64("a") == 0xaf63dc4c8601ec8cull);
     }
-    {  // The sidecar round-trips, refuses another version, and quantises on read.
+    {
         const Transform t{ 0.1f, -0.05f, 1.25f, 15.0f };
         const auto      text = SidecarText("Actors\\Character\\Overlays\\Pack\\Tattoo.dds", t);
         CHECK(text.rfind("FittingRoom overlay bake v1\r\n", 0) == 0);
@@ -112,7 +110,6 @@ int main() {
         CHECK(!ParseSidecar("").ok);
         // A bad number refuses rather than reading zero.
         CHECK(!ParseSidecar("FittingRoom overlay bake v1\r\nsource=a.dds\r\nscale=abc\r\n").ok);
-        // LF-only line endings parse the same.
         const auto lf = ParseSidecar("FittingRoom overlay bake v1\nsource=a.dds\noffsetX=0.25\n");
         CHECK(lf.ok && lf.source == "a.dds" && Near(lf.transform.offsetX, 0.25f));
         // Missing numbers keep their identity defaults.
@@ -193,7 +190,7 @@ int main() {
         const auto id = ToSource(Uv{ 0.25f, 0.75f }, Transform{}, pivot);
         CHECK(Near(id.u, 0.25f) && Near(id.v, 0.75f));
         // An offset of +0.1 in u: the destination texel at pivot+0.1 reads the
-        // source at the pivot, so the art has MOVED +u.
+        // source at the pivot, so the art has moved +u.
         const auto o = ToSource(Uv{ 0.4f, 0.7f }, Transform{ 0.1f, 0, 1, 0 }, pivot);
         CHECK(Near(o.u, 0.3f) && Near(o.v, 0.7f));
         // Scale 2 about the pivot: a texel 0.2 from the pivot reads 0.1 from it.
@@ -202,8 +199,6 @@ int main() {
         // The pivot itself is fixed under scale and rotation.
         const auto pv = ToSource(pivot, Transform{ 0, 0, 3, 123 }, pivot);
         CHECK(Near(pv.u, pivot.u) && Near(pv.v, pivot.v));
-        // 90 degrees: +u from the pivot came from -v of the source (v down,
-        // clockwise), so the source point is above the pivot.
         const auto r = ToSource(Uv{ 0.4f, 0.7f }, Transform{ 0, 0, 1, 90 }, pivot);
         CHECK(Near(r.u, 0.3f) && Near(r.v, 0.6f));
         CHECK(InSource(Uv{ 0, 0 }) && InSource(Uv{ 1, 1 }));

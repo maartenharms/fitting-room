@@ -1,4 +1,5 @@
 #include "PCH.h"
+#include "BuildChannel.h"
 #include "GpuAccess.h"
 
 #include "Portrait.h"
@@ -24,9 +25,7 @@
 #include <vector>
 
 namespace OS::Portrait {
-
     namespace {
-
         using Microsoft::WRL::ComPtr;
 
         [[nodiscard]] std::string Sanitize(const std::string& a_name) {
@@ -43,8 +42,7 @@ namespace OS::Portrait {
         }
 
         [[nodiscard]] std::filesystem::path DirFor(Kind a_kind) {
-            return std::filesystem::path(
-                       "Data/SKSE/Plugins/FittingRoom/Portraits") /
+            return BuildChannel::DataPath("Portraits") /
                    (a_kind == Kind::kPreset ? "presets" : "looks");
         }
 
@@ -57,11 +55,6 @@ namespace OS::Portrait {
             return (a_kind == Kind::kPreset ? "p:" : "l:") + Sanitize(a_name);
         }
 
-        // ---- cross-thread state -------------------------------------------
-        //
-        // The request side is written from the FUCK draw thread and (for the
-        // owed flow) the game thread; the pump consumes on the render
-        // thread. One small mutex, held for pointer swaps only.
         struct Pending {
             Kind          kind{ Kind::kPreset };
             std::string   name;
@@ -104,9 +97,6 @@ namespace OS::Portrait {
         }
 
         [[nodiscard]] RE::NiCamera* SceneCamera() {
-            // The camera the RENDERER used, not whatever hangs under
-            // PlayerCamera's root: the r-one field round projected the head
-            // to y=3949 on a 1440 screen off the first cameraRoot child.
             if (auto* const cam = RE::Main::WorldRootCamera()) {
                 return cam;
             }
@@ -124,9 +114,6 @@ namespace OS::Portrait {
             return nullptr;
         }
 
-        // Project the player's head into pixels. False when there is no
-        // face node or the head sits outside the view. The world is paused
-        // under the editor, which is what makes these reads safe here.
         [[nodiscard]] bool ProjectHead(std::uint32_t a_w, std::uint32_t a_h,
                                        float& a_cx, float& a_cy, float& a_rPx) {
             auto* const pc   = RE::PlayerCharacter::GetSingleton();
@@ -150,8 +137,6 @@ namespace OS::Portrait {
                                                   1e-5f)) {
                 return false;
             }
-            // x and y come back normalised with y measured from the BOTTOM;
-            // pixels count from the top.
             a_cx  = x0 * static_cast<float>(a_w);
             a_cy  = (1.0f - y0) * static_cast<float>(a_h);
             a_rPx = std::abs(y1 - y0) * static_cast<float>(a_h);
@@ -167,10 +152,6 @@ namespace OS::Portrait {
             g_loadQueue.push_back(a_key);
         }
 
-        // Copy one source texture through a staging copy and convert the
-        // crop to RGBA8. Returns the average luma of the result, or -1 on
-        // any failure, so the caller can tell "worked" from "worked and is
-        // a black frame".
         [[nodiscard]] float GrabCrop(ID3D11Texture2D* a_source,
                                      const PortraitPlan::CropRect& a_crop,
                                      std::vector<std::uint8_t>& a_rgba,
@@ -239,21 +220,6 @@ namespace OS::Portrait {
                    (static_cast<float>(a_crop.size) * a_crop.size * 3.0f);
         }
 
-        // The capture itself. Two candidate sources, tried in order:
-        //
-        // 1. The engine's own framebuffer (BSRenderManager's resourceView),
-        //    the composed frame the renderer samples for its own effects.
-        //    The r-one field round proved the swapchain backbuffer is BLACK
-        //    at this thunk on the live rig: Community Shaders composes the
-        //    final image deeper in the Present chain, so the buffer the
-        //    engine's Present call carries has not been written yet. The
-        //    framebuffer also predates FUCK's UI pass, so the FR window
-        //    never photobombs the portrait.
-        // 2. The backbuffer, for a rig whose framebuffer view is absent.
-        //
-        // A source that converts to near-black (luma < 2/255) is treated as
-        // wrong and the other is tried; the log names who won and how
-        // bright, so the next field round reads as a verdict either way.
         void RunCapture(IDXGISwapChain* a_chain, const Pending& a_p) {
             std::uint32_t screenW = 0, screenH = 0;
             ComPtr<ID3D11Texture2D> back;
@@ -286,10 +252,6 @@ namespace OS::Portrait {
 
             float      cx = 0.0f, cy = 0.0f, rPx = 0.0f;
             const bool projected = ProjectHead(screenW, screenH, cx, cy, rPx);
-            // ⚠ SANITY BEFORE TRUST: the first field round projected the
-            // head to (1729,3949) r 3866px on a 2560x1440 frame. A reading
-            // outside the frame's neighbourhood falls back to a centred
-            // square - the editor frames the character mid-view anyway.
             const bool sane =
                 projected && rPx > 0.0f &&
                 rPx < static_cast<float>(screenH) &&
@@ -343,7 +305,7 @@ namespace OS::Portrait {
                         std::scoped_lock l(g_doneLock);
                         g_doneKey = key;
                     } else {
-                        spdlog::warn("Portrait: PNG write failed for '{}'.",
+                        spdlog::warn("Portrait: png write failed for '{}'.",
                                      dest.string());
                     }
                     g_encoding.store(false, std::memory_order_release);
@@ -353,7 +315,6 @@ namespace OS::Portrait {
                 spdlog::error("Portrait: encoder thread failed ({}).", e.what());
             }
         }
-
     }  // namespace
 
     void RequestCapture(Kind a_kind, const std::string& a_name,
@@ -374,8 +335,6 @@ namespace OS::Portrait {
             }
             g_pending = Pending{ a_kind, a_name, a_delayPresents };
         }
-        // The pump rides DyeTexture's Present thunk; a session where no dye
-        // ever armed it still gets portraits.
         DyeTexture::EnsurePresent();
     }
 
@@ -403,11 +362,6 @@ namespace OS::Portrait {
             return it->second.IsLoaded() ? it->second.GetID()
                                          : static_cast<ImTextureID>(0);
         }
-        // While a capture or encode is in flight, do not even probe the
-        // disk: the first field round queued a load against the half-written
-        // PNG the worker was still encoding, and the load failed loudly for
-        // a file that was fine a present later (the done-key reload is the
-        // one that owns that moment).
         if (CapturePending()) {
             return static_cast<ImTextureID>(0);
         }
@@ -415,10 +369,6 @@ namespace OS::Portrait {
         if (!std::filesystem::exists(PathFor(a_kind, a_name), ec)) {
             return static_cast<ImTextureID>(0);
         }
-        // Queued rather than loaded here: FUCK image traffic inside the UI
-        // pass is the 2026-08-09 vanish scar. The pump loads it a present
-        // later. The placeholder entry stops this from re-queueing every
-        // frame; IsLoaded stays false until the pump replaces it.
         g_images.emplace(key, FUCK::Image{});
         QueueLoad(key);
         DyeTexture::EnsurePresent();
@@ -426,7 +376,6 @@ namespace OS::Portrait {
     }
 
     void Pump(void* a_swapChain) {
-        // Freed images from LAST present are safe to destroy now.
         g_release.clear();
 
         // A finished encode reloads its image.
@@ -481,5 +430,4 @@ namespace OS::Portrait {
         }
         RunCapture(static_cast<IDXGISwapChain*>(a_swapChain), run);
     }
-
 }  // namespace OS::Portrait

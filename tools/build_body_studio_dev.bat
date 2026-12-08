@@ -28,6 +28,7 @@ if errorlevel 1 goto :fail
 set "VCPKG_ROOT=C:\Users\Maarten\vcpkg"
 set "PATH=C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja;%PATH%"
 set "FR_CMAKE=C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+set "FR_CTEST=C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\ctest.exe"
 cd /d "%~dp0.."
 
 echo === BODY STUDIO DEV CLEAN DEPLOY ===
@@ -35,7 +36,7 @@ echo === BODY STUDIO DEV CLEAN DEPLOY ===
 if errorlevel 1 goto :fail
 
 echo === BODY STUDIO DEV CONFIGURE %FR_BUILD_ID% ===
-"%FR_CMAKE%" --preset body-studio-dev -DFR_BUILD_ID="%FR_BUILD_ID%" -DOUTPUT_FOLDER="%~dp0..\build\body-studio-dev\deploy"
+"%FR_CMAKE%" --preset body-studio-dev -DFR_TESTS=ON -DFR_BUILD_ID="%FR_BUILD_ID%" -DOUTPUT_FOLDER="%~dp0..\build\body-studio-dev\deploy"
 if errorlevel 1 goto :fail
 
 echo === BODY STUDIO DEV BUILD ===
@@ -43,23 +44,10 @@ echo === BODY STUDIO DEV BUILD ===
 if errorlevel 1 goto :fail
 
 echo === BODY STUDIO DEV TESTS ===
-set /a FR_TEST_COUNT=0
-for %%T in (build\body-studio-dev\*Tests.exe) do (
-    set /a FR_TEST_COUNT+=1
-    echo --- %%~nxT
-    "%%T"
-    if !errorlevel! neq 0 goto :fail
-)
-rem The floor rises with the integration: the dye-cost work brought DyeQualityTests
-rem in alongside the 33 this branch was cut with, so 34 is the honest number now.
-rem A glob that quietly finds fewer than every registered suite is the thing this
-rem check exists to catch, so raise it whenever a target is added.
-if !FR_TEST_COUNT! LSS 35 (
-    echo expected at least 35 test executables, found !FR_TEST_COUNT!
-    goto :fail
-)
+"%FR_CTEST%" --test-dir build/body-studio-dev --output-on-failure
+if errorlevel 1 goto :fail
 
-echo === BODY STUDIO DEV ALL DONE: !FR_TEST_COUNT! suites ===
+echo === BODY STUDIO DEV ALL DONE ===
 exit /b 0
 
 :fail

@@ -6,7 +6,6 @@
 #include <set>
 
 namespace OS::BodyPresetJson {
-
     std::string Lower(std::string_view a_value) {
         std::string out(a_value);
         std::ranges::transform(out, out.begin(), [](unsigned char a_char) {
@@ -138,5 +137,4 @@ namespace OS::BodyPresetJson {
             return false;
         }
     }
-
 }  // namespace OS::BodyPresetJson

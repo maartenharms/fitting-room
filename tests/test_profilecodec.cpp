@@ -1,22 +1,3 @@
-// Profile codec tests. No SKSE, no engine - the codec operates on Json::Value.
-//
-// ⚠ FIXTURES ARE FORGED FROM REAL CAPTURES, per house rule. Provenance of
-// every value, read off the live rig 2026-08-21:
-//   * outfit slots: the user's own "Markynaz" outfit in the live outfits.json
-//     (1Markynaz.esl 0x801/0x802/0x800, Complete Crafting Overhaul_Remastered
-//     0x011825), and the "Redguard" export's requires + hide-31 pair.
-//   * overlay textures: the OS-209 bake sidecar 0ba7a51f0218ef52.txt (source
-//     "Actors\Character\Overlays\SFO\Face\Face Mole Forehead 1.dds", offsets
-//     -0.025 / 0.163, scale 0.430) and the scraped overlay table's
-//     "!ube\[spaz490]\nail overlays\ube_fingernails_basic.dds" (hands).
-//   * colours: 706B99, the user's own saved "purp" dye scheme.
-//   * body: OBody preset "Sindra" (default-bodies.json) and sliders from the
-//     user's Sindra-Nerfed-72120d60.json (Skinny2.0 = 58.1 both ends,
-//     FitnessDetails_2.0 = 10 small / 0 big, family ube, set
-//     "UBE SE 2.0 Release Body").
-//   * makeup: the vanilla warpaint tint-mask texture the race records name
-//     (femaleheadwarpaint_01.dds), type "warpaint".
-//   * glow strength 25.5: the measured cap, RaceMenu's alpha-byte/10.
 #include "ProfileCodec.h"
 
 #include "BodyPresetJson.h"
@@ -57,7 +38,6 @@ static bool Dropped(const OS::ProfileCodec::ProfileParse& a_parse,
     return false;
 }
 
-// The forged profile: every block filled with the real values above.
 static OS::ProfileCodec::Profile ForgeProfile() {
     using namespace OS;
     ProfileCodec::Profile p;
@@ -74,12 +54,6 @@ static OS::ProfileCodec::Profile ForgeProfile() {
     outfit.SetStyle(kBitHands, StyleRefKey{ "1Markynaz.esl", 0x802 });
     outfit.SetStyle(kBitFeet, StyleRefKey{ "1Markynaz.esl", 0x800 });
     outfit.SetHide(kBitHair);
-    // A pearl beside a plain colour, both real: Abyssal Pearl out of the
-    // shipped pearl.json (hex 8FA7C4, hex2 C9A0D8, mode iridescent, sheen
-    // C9A0D8, gloss 200) and the user's own "purp" 706B99. The field caught
-    // the old encoder dropping everything past the hex ("pearlescent dyes
-    // always go to single color", 2026-08-22), so the pearl round-trip here
-    // is the regression pin for that.
     {
         DyeChannel pearl{ true, 0x8F, 0xA7, 0xC4 };
         pearl.mode             = 2;  // DyeRamp::Mode::kIridescent
@@ -125,7 +99,7 @@ static OS::ProfileCodec::Profile ForgeProfile() {
         nails.state.alpha        = 1.0f;
         nails.state.glow         = OverlayPlan::Rgb{ 0x70, 0x6B, 0x99 };
         nails.state.glowStrength = 25.5f;
-        nails.state.hasFinish    = true;  // gloss/specular stay the shipped defaults
+        nails.state.hasFinish    = true;
         overlays.byLocation[OverlayPlan::Slot(OverlayPlan::Location::kHands)]
             .push_back(std::move(nails));
     }
@@ -198,8 +172,6 @@ int main() {
         CHECK(p.weight && *p.weight == 58.1f);
         CHECK(p.character == forged.character);
 
-        // The pearl survives whole - every field past the hex - and the plain
-        // colour beside it still travels as the bare string it always was.
         CHECK(p.outfit->DyeFor(kBitBody).channels[0] ==
               forged.outfit->DyeFor(kBitBody).channels[0]);
         CHECK(p.outfit->DyeFor(kBitBody).channels[1] ==
@@ -305,9 +277,6 @@ int main() {
     }
 
     {  // face folder: the presets value round-trips; the exported value is
-       // NEVER written (pre-folder files resave byte-stable); junk is
-       // refused because the folder picks the dispatch native. The preset
-       // name is the rig's own `(002026 July) Umbrael.jslot`.
         ProfileParse parse;
         std::string  error;
         CHECK(ParseProfile(
@@ -337,7 +306,6 @@ int main() {
     }
 
     {  // face strictness: junk source, out-of-range flags, missing jslot all
-       // drop the block by name and the siblings still apply
         ProfileParse parse;
         std::string  error;
         CHECK(ParseProfile(
@@ -389,7 +357,7 @@ int main() {
         CHECK(!parse.profile.overlays && !parse.profile.makeup);
     }
 
-    {  // a file whose present known blocks ALL fail is never rewritten
+    {  // a file whose present known blocks all fail is never rewritten
         ProfileParse parse;
         std::string  error;
         CHECK(ParseProfile(
@@ -419,8 +387,7 @@ int main() {
         CHECK(rewritten["skin"]["pack"].asString() == "UBE");
     }
 
-    {  // ⚠ the exclusivity rule: face flags claim a channel, the FR block for
-       // that channel drops with the reason string, and flags=0 drops nothing
+    {  // the exclusivity rule: face flags claim a channel, the FR block for
         const auto base = ForgeProfile();
 
         auto encodeWithFlags = [&](std::uint32_t a_flags) {
@@ -459,8 +426,6 @@ int main() {
         CHECK(ParseProfile(encodeWithFlags(15), parse, error));
         CHECK(!parse.profile.overlays && !parse.profile.body &&
               !parse.profile.shape && !parse.profile.skin);
-        // Makeup is deliberately NOT in the exclusivity set: a flags=0 face
-        // apply rebuilds the tint list anyway and the pipeline re-reads it.
         CHECK(parse.profile.makeup);
         CHECK(parse.profile.outfit);
     }
@@ -572,8 +537,7 @@ int main() {
         CHECK(parse.profile.weight && *parse.profile.weight == 100.0f);
     }
 
-    {  // skin: an EMPTY pack is a value ("wears none, take one off") and
-       // round-trips; a missing pack member is still junk
+    {  // skin: an empty pack is a value ("wears none, take one off") and
         ProfileCodec::Profile bare;
         bare.name = "Aria";
         bare.skin = ProfileCodec::SkinBlock{ "" };
@@ -614,16 +578,10 @@ int main() {
         CHECK(!parse.profile.character->female);
     }
 
-    {  // the look's own hair colour: the field that exists because skee's
-       // jslot key goes missing whenever the base has no colour form at save
-       // time, and an absent key reads back as 0 = black. FR_Nord 1.jslot on
-       // the dev rig carried `weight` and nothing else, and applying it
-       // painted (0,0,0) over a Nord whose own colour is (57,55,40).
+    {
         std::string error;
         ProfileCodec::ProfileParse parse;
 
-        // Absent is the ordinary case and must STAY absent, so a profile
-        // written before this field resaves byte-identical.
         CHECK(ParseProfile(
             Parse(R"({"version":1,"name":"Aria","face":{"jslot":"FR_Aria"}})"),
             parse, error));
@@ -631,9 +589,6 @@ int main() {
         CHECK(!parse.profile.face->hairColour);
         CHECK(!ProfileToJson(parse.profile)["face"].isMember("hairColor"));
 
-        // Present unpacks 0xRRGGBB and survives a round trip unchanged. The
-        // fixture is (57,55,40), the Nord's own colour on the dev rig, so a
-        // wrong unpack reads as the exact bug this field was added for.
         parse = {};
         CHECK(ParseProfile(
             Parse(R"({"version":1,"name":"Aria",
@@ -650,9 +605,6 @@ int main() {
         CHECK(ParseProfile(round, again, error));
         CHECK(again.profile.face == parse.profile.face);
 
-        // Out of range is REFUSED, not clamped: this value gets painted onto a
-        // character, and half of a malformed colour is a colour nobody chose.
-        // A refused face block drops the block rather than the whole file.
         parse = {};
         CHECK(ParseProfile(
             Parse(R"({"version":1,"name":"Aria",
@@ -668,9 +620,6 @@ int main() {
             parse, error));
         CHECK(!parse.profile.face);
 
-        // Black is a colour somebody can legitimately pick, so 0 with the key
-        // PRESENT is not the same state as the key being absent. This is the
-        // distinction the whole field exists to preserve.
         parse = {};
         CHECK(ParseProfile(
             Parse(R"({"version":1,"name":"Aria",
@@ -684,12 +633,6 @@ int main() {
     {  // ---- what a preset needs installed --------------------------------
         using namespace OS::PresetRequirements;
 
-        // ⚠ FIXTURE FORGED FROM A REAL JSLOT, per the house rule at the top of
-        // this file. Read off the live rig 2026-08-26 from
-        // MODS\mods\Adord - Nord Racemenu Preset\SKSE\Plugins\CharGen\Presets\
-        // Male\Nord\Adord.jslot, which is formatVersion 3, as are all 400 of
-        // the 537 jslots on this rig that were sampled. Every value below is
-        // that file's, trimmed to the members this reads.
         const std::string kJslot = R"({
             "version": {"formatVersion": 3},
             "modNames": ["Brows.esp", "High Poly Head.esm", "KS Hairdo's.esp",
@@ -707,18 +650,13 @@ int main() {
             std::string why;
             const auto  got = PluginsFromJslot(Parse(kJslot), why);
             CHECK(why.empty());
-            // Sorted case-insensitively and deduped, so the same plugin named
-            // in modNames AND in a headPart is listed once.
             const std::vector<std::string> want{
                 "Brows.esp", "High Poly Head.esm", "Kala's Eyes - Improved.esp",
                 "KS Hairdo's.esp", "Skyrim.esm"
             };
             CHECK(got == want);
         }
-        {  // ⚠⚠ A HEADPART NAMING A PLUGIN modNames FORGOT IS STILL A
-            // REQUIREMENT. modNames is authoritative on every file measured,
-            // but the union costs nothing and a preset that references a form
-            // it does not declare would otherwise apply to a hole.
+        {  // A headpart naming a plugin modNames forgot is still A
             std::string why;
             const auto  got = PluginsFromJslot(
                 Parse(R"({"modNames":["Skyrim.esm"],
@@ -727,9 +665,9 @@ int main() {
             CHECK(why.empty());
             CHECK(got == std::vector<std::string>({ "Skyrim.esm", "Undeclared.esp" }));
         }
-        {  // ⚠⚠ FAIL SOFT: AN UNREADABLE SHAPE SAYS SO AND NAMES NOTHING. A
+        {  // Fail soft: an unreadable shape says so and names nothing. A
             // wrong requirements list is worse than none, so anything that is
-            // not the shape this knows returns empty WITH a reason.
+            // not the shape this knows returns empty with a reason.
             std::string why;
             CHECK(PluginsFromJslot(Parse("[]"), why).empty());
             CHECK(!why.empty());
@@ -742,9 +680,6 @@ int main() {
             CHECK(PluginsFromJslot(Parse(R"({"modNames":"Skyrim.esm"})"), why).empty());
             CHECK(!why.empty());
 
-            // ⚠ GATED ON THE SHAPE, NOT THE VERSION NUMBER. A newer RaceMenu
-            // that still writes modNames is still readable; one that renames it
-            // falls into the case above and says so.
             why.clear();
             CHECK(PluginsFromJslot(
                       Parse(R"({"version":{"formatVersion":99},
@@ -752,11 +687,7 @@ int main() {
                       why) == std::vector<std::string>({ "Skyrim.esm" }));
             CHECK(why.empty());
         }
-        {  // ⚠⚠ A PLUGIN NAME IS NOT CASE SENSITIVE AND THE TWO SOURCES
-            // DISAGREE. A jslot writes whatever the author's load order held
-            // and a headPart writes whatever the record said, so a
-            // case-sensitive dedup lists one plugin twice and reports a
-            // requirement the player already satisfies.
+        {  // A plugin name is not case sensitive and the two sources
             std::string why;
             const auto  got = PluginsFromJslot(
                 Parse(R"({"modNames":["Skyrim.esm"],
@@ -783,16 +714,10 @@ int main() {
                                                     "ccbgssse021-lordsmail.esl",
                                                     "Skyrim.esm" }));
         }
-        {  // ⚠⚠ THE WEAPON AND HEAD-PART DIMENSIONS COUNT TOO. exportHealth
-            // walks armour and weapons; a look also carries head-part dyes, and
-            // a part from a mod that is gone is exactly the absence this list
-            // exists to name.
+        {  // The weapon and head-part dimensions count too. exportHealth
             auto p = ForgeProfile();
             p.outfit->SetWeaponStyle(OS::WeaponClass::Sword,
                                      OS::StyleRefKey{ "AnotherWeapon.esp", 0x800 });
-            // ⚠ A HEAD-PART DYE WITH NO CHANNEL SET IS ERASED ON THE WAY IN,
-            // by SetHeadPartDye's own rule, so the entry has to carry a colour
-            // for the walk to have anything to find.
             p.outfit->SetHeadPartDye(31, OS::StyleRefKey{ "KS Hairdo's.esp", 0x1D8F9 },
                                      OS::DyeChannelId::kPrimary,
                                      OS::DyeChannel{ true, 0x70, 0x6B, 0x99 });
@@ -809,13 +734,6 @@ int main() {
     }
 
     {  // ---- the overlay record's eraser -------------------------------------
-        // ⚠⚠ THE FIELD ROUND THESE COME FROM, 2026-08-27. OverlayBaseline held
-        // every overlay Fitting Room had ever written and had no way to be told
-        // one had been taken off, so a look import onto another character put
-        // the outgoing one's face art back 196 ms later: a male Nord in
-        // Umbrael's '(SDZ21) Fabulous Makeup 2'. The record's own bookkeeping
-        // is pure and is what these hold; the choke point that calls it is in
-        // OverlayApi::Clear.
         using OS::OverlayBaseline::AnyIn;
         using OS::OverlayBaseline::ForgetIn;
         using OS::OverlayPlan::Location;
@@ -836,9 +754,7 @@ int main() {
             CHECK(!ForgetIn(block, Location::kFace, 2));
             CHECK(!AnyIn(block));
         }
-        {  // The measured layer goes in, comes out, and takes the record's
-            // "anything at all" with it. That last part is the whole bug: a
-            // flag left saying yes over an empty block still reasserts.
+        {
             OS::ProfileCodec::OverlaysBlock block;
             block.byLocation[OS::OverlayPlan::Slot(Location::kFace)].push_back(face2);
             CHECK(AnyIn(block));
@@ -846,10 +762,7 @@ int main() {
             CHECK(!AnyIn(block));
             CHECK(!ForgetIn(block, Location::kFace, 2));  // and only once
         }
-        {  // ⚠ THE INDEX IS PER LOCATION, so face 2 and body 2 are two layers
-            // and forgetting one leaves the other. The record is addressed the
-            // way a look's block is, and this is where an index-only match
-            // would silently take the wrong slot off.
+        {  // The index is per location, so face 2 and body 2 are two layers
             OS::ProfileCodec::OverlaysBlock block;
             block.byLocation[OS::OverlayPlan::Slot(Location::kFace)].push_back(face2);
             block.byLocation[OS::OverlayPlan::Slot(Location::kBody)].push_back(face2);
@@ -859,8 +772,6 @@ int main() {
             CHECK(block.byLocation[OS::OverlayPlan::Slot(Location::kBody)].size() == 1);
         }
         {  // Neighbours in one location keep their own indices. Umbrael wore
-            // Face [Ovl0] and Face [Ovl2] together in the round above, and the
-            // report was that clearing one brought both back.
             OS::ProfileCodec::OverlaysBlock block;
             auto&                           face =
                 block.byLocation[OS::OverlayPlan::Slot(Location::kFace)];
@@ -877,13 +788,7 @@ int main() {
         }
     }
 
-    {  // ---- the load-boundary judgement --------------------------------------
-        // ⚠⚠ THE FIELD ROUND THIS COMES FROM, 2026-09-01 21:03. Apply Umbrael,
-        // apply Almalexia over her, save, load: our cosave restored Almalexia's
-        // layers, skee's came back holding Umbrael's set and landed late, and
-        // the vacuum-only reassert stood down because "skee already holds 7
-        // layer(s) with art". Art in the store is not proof anybody currently
-        // means it, so the judgement compares CONTENT.
+    {
         using OS::OverlayBaseline::FindIn;
         using OS::OverlayBaseline::JudgeStore;
         using OS::OverlayBaseline::SameOverlayArt;
@@ -928,8 +833,7 @@ int main() {
             live.emplace_back(face0, LayerState{});
             CHECK(JudgeStore(record, live) == StoreVerdict::kAgrees);
         }
-        {  // No art anywhere: the original measured vacuum, and it stays its
-            // own verdict because the write path differs (Install may be owed).
+        {
             std::vector<std::pair<Layer, LayerState>> live;
             live.emplace_back(body0, LayerState{});
             live.emplace_back(body1, LayerState{});
@@ -945,17 +849,13 @@ int main() {
             extra.emplace_back(face0, art(kUmbrFace));
             CHECK(JudgeStore(record, extra) == StoreVerdict::kDiverged);
         }
-        {  // A claimed layer worn BARE while the record says art: diverged too,
-            // which is the half a count-based test can never see.
+        {  // A claimed layer worn bare while the record says art: diverged too,
             std::vector<std::pair<Layer, LayerState>> live;
             live.emplace_back(body0, LayerState{});
             live.emplace_back(body1, art(kUmbrFace));
             CHECK(JudgeStore(record, live) == StoreVerdict::kDiverged);
         }
-        {  // ⚠⚠ A LOST TINT CONVICTS. Field 2026-09-01 21:41: the skeleton face
-            // art survived the load and its black tint did not, and the
-            // art-only judge called the pale skull agreement. Both sides are
-            // stored bytes, so a byte that moved is a divergence, not wobble.
+        {  // A lost tint convicts. The skeleton face
             auto claimed  = art(kAlmaBody);
             claimed.hasTint = true;
             claimed.tint    = OS::OverlayPlan::Rgb{ 0, 0, 0 };
@@ -999,32 +899,31 @@ int main() {
             CHECK(JudgeStore(alphaRecord, near) == StoreVerdict::kAgrees);
         }
         {  // The path fold: case, slashes, and the 'textures\' prefix skee's
-            // store and a cosave roundtrip disagree on. A different file still
-            // misses however it is spelled.
             CHECK(SameOverlayArt("CO 3\\63 Body F.dds", "co 3/63 body f.DDS"));
             CHECK(SameOverlayArt("textures\\CO 3\\63 Body F.dds", "CO 3\\63 Body F.dds"));
             CHECK(SameOverlayArt("CO 3\\63 Body F.dds", "Textures/CO 3/63 Body F.dds"));
             CHECK(!SameOverlayArt("CO 3\\63 Body F.dds", "CO 3\\64 Head Alt F.dds"));
             CHECK(!SameOverlayArt("textures\\a.dds", "textures\\b.dds"));
         }
-        {  // FindIn answers by location AND index, and an entry is a claim
+        {  // FindIn answers by location and index, and an entry is a claim
             // whatever its state holds.
             CHECK(FindIn(record, Location::kBody, 0) != nullptr);
             CHECK(FindIn(record, Location::kBody, 1) == nullptr);
             CHECK(FindIn(record, Location::kFace, 0) == nullptr);
         }
-        {  // ⚠⚠ THE ETERNAL FIGHT OF 2026-09-01 22:00. Almalexia's look
-            // captured the DEFAULT texture with a 'textures\' prefix; the
-            // exact-size default test read that entry as ART on a layer whose
-            // live reading is bare, and the judge convicted the same
-            // divergence on every check, three re-asserts in one minute. A
-            // claim of the default is a claim of bareness however spelled.
+        {  // The ETERNAL fight. Almalexia's look
             using OS::OverlayBaseline::OccupiedLoose;
             auto spelledDefault = art("textures\\actors\\character\\overlays\\default.dds");
             CHECK(OS::OverlayPlan::Occupied(spelledDefault));  // the trap
             CHECK(!OccupiedLoose(spelledDefault));             // the cure
             CHECK(!OccupiedLoose(art("Actors\\Character\\Overlays\\Default.dds")));
             CHECK(OccupiedLoose(art(kAlmaBody)));
+            using OS::OverlayBaseline::HoldsBareOverride;
+            CHECK(HoldsBareOverride(spelledDefault));
+            CHECK(HoldsBareOverride(art("Actors\\Character\\Overlays\\Default.dds")));
+            CHECK(HoldsBareOverride(art("")));
+            CHECK(!HoldsBareOverride(art(kAlmaBody)));
+            CHECK(!HoldsBareOverride(OS::OverlayPlan::LayerState{}));
 
             OS::ProfileCodec::OverlaysBlock spelled;
             {
@@ -1041,8 +940,6 @@ int main() {
             live.emplace_back(body0, art(kAlmaBody));
             live.emplace_back(face0, LayerState{});  // bare, as the claim means
             CHECK(JudgeStore(spelled, live) == StoreVerdict::kAgrees);
-            // And a WORN layer under a bare claim still convicts, so the
-            // loosening cannot hide a real stranger.
             std::vector<std::pair<Layer, LayerState>> worn;
             worn.emplace_back(body0, art(kAlmaBody));
             worn.emplace_back(face0, art(kUmbrFace));
@@ -1051,10 +948,6 @@ int main() {
     }
 
     {  // ---- a bare tint-list claim round-trips as a stamped wrapper --------
-        // The 'MKUP' record's shape for a character wearing nothing: the codec
-        // omits an empty makeup block, so the wrapper carries only its name and
-        // the character stamp, and the load reads "no block" as the bare claim
-        // (field 2026-09-02 02:40, the save that carried no record at all).
         ProfileCodec::Profile bare;
         bare.name   = "makeup-baseline";
         bare.makeup = std::vector<ProfileCodec::MakeupEntry>{};

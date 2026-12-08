@@ -12,33 +12,11 @@
 #include <string_view>
 #include <vector>
 
-// What a preset needs installed before it can apply properly.
-//
-// Two formats answer the same question and the answer has ONE shape, because
-// the outfit presets page already computes and draws exactly this: a list of
-// plugin names, checked against TESDataHandler::LookupModByName, with the
-// absent ones called out. `exportHealth` in EditorUI is that model. Nothing
-// here invents a second one; it only decides WHICH names to check.
-//
-// ⚠⚠ READING A JSLOT TO LIST WHAT IT NAMES IS NOT APPLYING ONE, and the
-// distinction is the whole reason this is allowed to exist. Applying a RaceMenu
-// preset stays where it has always been, on Papyrus CharGen, and never touches
-// `IPresetInterface`, which skee declares and never registers. `ProfilesUI`
-// used to say a jslot is never opened here; now it is opened to be READ, and
-// the apply path is untouched.
-//
-// ⚠ FAIL SOFT, ALWAYS. A jslot is somebody else's format and RaceMenu may
-// change it, so anything that is not the shape this knows returns nothing WITH
-// a reason rather than guessing. A wrong requirements list is worse than none:
-// a player who is told a plugin is missing will go and install something they
-// did not need, and one who is told nothing is missing will not.
+// What a preset needs installed before it can apply properly
 namespace OS::PresetRequirements {
-
     namespace detail {
-
-        // Case-insensitive, and hand-rolled rather than `_stricmp` so this
-        // header stays free of platform includes and the tests can drive it
-        // anywhere.
+        // Case-insensitive, and hand-rolled rather than `_stricmp` so this header stays free of platform includes and
+        // the tests can drive it anywhere
         [[nodiscard]] inline int CmpNoCase(std::string_view a_lhs, std::string_view a_rhs) {
             const auto n = std::min(a_lhs.size(), a_rhs.size());
             for (std::size_t i = 0; i < n; ++i) {
@@ -54,10 +32,6 @@ namespace OS::PresetRequirements {
             return a_lhs.size() < a_rhs.size() ? -1 : 1;
         }
 
-        // ⚠ A PLUGIN NAME IS NOT CASE SENSITIVE and the two formats disagree
-        // about capitalisation constantly: a jslot writes whatever the author's
-        // load order held, and an outfit's StyleRefKey writes whatever the
-        // record said. Deduping case-sensitively would list one plugin twice.
         inline void Add(std::vector<std::string>& a_out, std::string_view a_name) {
             if (a_name.empty()) {
                 return;
@@ -86,22 +60,9 @@ namespace OS::PresetRequirements {
             }
             return std::string{ a_identifier.substr(0, bar) };
         }
-
     }  // namespace detail
 
-    // Every plugin a RaceMenu preset names, sorted and deduped.
-    //
-    // ⚠⚠ GATED ON THE SHAPE, NOT ON `formatVersion`. Every one of the 537
-    // jslots on the reference rig is formatVersion 3 and every one of the 400
-    // sampled carries `modNames`, but refusing a future version outright would
-    // break this the day RaceMenu bumps the number for an unrelated reason. A
-    // newer file that still writes the members below is still readable; one
-    // that renames them falls through to the refusal and says so.
-    //
-    // ⚠ `modNames` IS AUTHORITATIVE AND THE REST IS BELT AND BRACES. On every
-    // file measured it is a superset of what the head parts name, but a preset
-    // that references a form it forgot to declare would otherwise be reported
-    // as applying cleanly when it cannot.
+    // Every plugin a RaceMenu preset names, sorted and deduped
     [[nodiscard]] inline std::vector<std::string> PluginsFromJslot(const Json::Value& a_root,
                                                                    std::string& a_why) {
         a_why.clear();
@@ -145,22 +106,7 @@ namespace OS::PresetRequirements {
         return out;
     }
 
-    // Every plugin a Looks preset names, sorted and deduped.
-    //
-    // ⚠ EXACT, AND IT CANNOT ROT, which is what makes this half the cheap one.
-    // Fitting Room owns the profile format outright and every `StyleRefKey` in
-    // it already carries `modName`, so this is a walk over what the codec has
-    // already decoded rather than a parse of somebody else's file.
-    //
-    // ⚠⚠ THE WEAPON AND HEAD-PART DIMENSIONS ARE IN, not just the armour slots
-    // `exportHealth` walks. A look carries head-part dyes keyed by the part
-    // they colour, and a part whose mod is gone is precisely the absence this
-    // list exists to name.
-    //
-    // ⛔ THE FACE BLOCK IS NOT WALKED HERE and that is deliberate: it names a
-    // jslot, not a plugin, so its requirements are that file's and are read
-    // with PluginsFromJslot by a caller that can reach the disk. Guessing them
-    // from the file name would be exactly the wrong list this refuses to make.
+    // Every plugin a Looks preset names, sorted and deduped
     [[nodiscard]] inline std::vector<std::string> PluginsFromProfile(
         const ProfileCodec::Profile& a_profile) {
         std::vector<std::string> out;
@@ -191,5 +137,4 @@ namespace OS::PresetRequirements {
         detail::Sort(out);
         return out;
     }
-
 }  // namespace OS::PresetRequirements

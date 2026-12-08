@@ -2,32 +2,12 @@
 #include "PCH.h"
 
 #include <Windows.h>  // GetModuleHandleEx, to name whoever displaced a call site
-// ⚠ Windows.h defines GetObject as GetObjectW, which then eats
-// InventoryEntryData::GetObject at any call site below this include with an
-// error that blames CommonLib rather than this header.
 #undef GetObject
 
 #include <string>
 
-// Finding a call site to hook, on a load order where somebody else may have
-// hooked it first.
-//
-// ⚠ SHARED BECAUSE TWO FILES NEEDED THE SAME LOCATOR AND A SECOND COPY IS A
-// SECOND THING THAT DRIFTS. `ItemCardCharge` hooks six item-card populate
-// calls and `SeamstoneRecharge` hooks three calls inside the recharge apply;
-// both need the same "find the lone E8 that targets this callee, refuse if
-// there are several" rule, and both need to say whose hook they are chaining
-// below when the anchor cannot match.
+// Finding a call site to hook, on a load order where somebody else may have hooked it first
 namespace OS::HookSite {
-
-    // Which loaded module owns an address, as BOTH halves of the answer.
-    //
-    // ⚠ THE BASE IS THERE SO A CALLER CAN ASK THE PE HEADER A QUESTION. Naming
-    // the module is enough to turn "my hook did not install" into a fact, but a
-    // caller that has to decide whether it TRUSTS the module needs its build
-    // identity and the address's offset within it, and both need the base.
-    // A base of 0 means no loaded module claims the address, which in a hook
-    // chain almost always means a trampoline page.
     struct Owner {
         std::uintptr_t base;
         std::string    name;
@@ -51,16 +31,11 @@ namespace OS::HookSite {
         return { base, slash == std::string::npos ? full : full.substr(slash + 1) };
     }
 
-    // The name half, for the log. A call site whose target has left
-    // SkyrimSE.exe was taken over by another plugin, and naming it is what
-    // makes that readable in the field.
     [[nodiscard]] inline std::string OwningModule(std::uintptr_t a_addr) {
         return OwnerOf(a_addr).name;
     }
 
-    // The first a_count bytes at an address, for a log line that has to show
-    // its work. A "the entry is not patched" claim nobody can check is worth
-    // very little when the next question is always "so what IS there".
+    // The first a_count bytes at an address, for a log line that has to show its work
     [[nodiscard]] inline std::string BytesAt(std::uintptr_t a_addr, std::size_t a_count) {
         std::string out;
         for (std::size_t i = 0; i < a_count; ++i) {
@@ -69,22 +44,7 @@ namespace OS::HookSite {
         return out;
     }
 
-    // Where the jump at a_addr lands, or 0 when the entry does not start with
-    // one this understands.
-    //
-    // ⚠ TWO SHAPES, AND THE SECOND ONE IS THE WHOLE REASON THIS FUNCTION GREW.
-    // SafetyHook writes E9 rel32. The plugin that took a head-build entry from
-    // us on 2026-08-12 writes FF 25 disp32 - jmp qword ptr [rip+disp32], the
-    // six-byte absolute form Detours uses - and the first version of this only
-    // decoded E9, so it reported "no E9 at the entry at all" and named nobody.
-    // Reading one byte further would have said who. Both forms are decoded now,
-    // and the absolute one is followed through its pointer slot, because the
-    // module that owns the SLOT is not the module that owns the CODE.
-    //
-    // ⚠ SHARED, AND IT LIVED IN HeadBuildHook.cpp's ANONYMOUS NAMESPACE until
-    // 2026-08-17. FsmpBridge needs the same decode to prove FSMP owns an entry
-    // before cooperating through it, and a second copy of a branch decoder is
-    // a second thing that learns about a jump shape late.
+    // Where the jump at a_addr lands, or 0 when the entry does not start with one this understands
     [[nodiscard]] inline std::uintptr_t JmpTargetAt(std::uintptr_t a_addr) {
         const auto* const at = reinterpret_cast<const std::uint8_t*>(a_addr);
         if (at[0] == 0xE9) {
@@ -103,16 +63,7 @@ namespace OS::HookSite {
         return 0;
     }
 
-    // ⚠ IDENTIFY THE SITE BY WHAT IT CALLS, NEVER BY A BYTE OFFSET.
-    // Hand-measured offsets are not portable and nothing re-points them; both
-    // caller and callee are Address Library ids, so both move with the build.
-    // Returns the offset of the single E8 whose target is a_callee, or 0 for
-    // none.
-    //
-    // ⚠ REFUSES ON MORE THAN ONE MATCH rather than taking the first. A locator
-    // that silently picks one of several candidates is guessing, and this
-    // project has already been bitten by a parent that calls its callee twice
-    // with different arguments.
+    // Identify the site by what it calls, never by a byte offset
     [[nodiscard]] inline std::size_t FindLoneCallTo(std::uintptr_t a_caller,
                                                     std::uintptr_t a_callee,
                                                     const char*    a_who) {
@@ -139,12 +90,10 @@ namespace OS::HookSite {
             }
         }
         if (hits > 1) {
-            spdlog::warn("{}: {} calls to the same callee in the caller at 0x{:X}; a locator "
-                         "that picks one of several is guessing, so no hook there.",
+            spdlog::warn("{}: {} calls to the same callee in the caller at 0x{:X}, so no hook there",
                          a_who, hits, a_caller);
             return 0;
         }
         return hits == 1 ? found : 0;
     }
-
 }  // namespace OS::HookSite

@@ -13,7 +13,6 @@
 #include <sstream>
 
 namespace OS::BodyStudioProofData {
-
     using namespace std::literals;
 
     namespace {
@@ -136,10 +135,6 @@ namespace OS::BodyStudioProofData {
             }
             preset.family = ResolveFamily(preset.sourceSet, preset.groups);
 
-            // Match OBody 4.4.x's AddSliderToSet semantics: endpoints start at
-            // zero and the first non-zero value for an endpoint wins. Its UNP
-            // inversion is applied to each present endpoint before this merge;
-            // an absent endpoint remains zero rather than becoming one.
             std::map<std::string, Slider, std::less<>> sliders;
             bool malformed = false;
             for (auto* slider = node->FirstChildElement("SetSlider"); slider;
@@ -254,5 +249,4 @@ namespace OS::BodyStudioProofData {
         }
         return plan;
     }
-
 }  // namespace OS::BodyStudioProofData

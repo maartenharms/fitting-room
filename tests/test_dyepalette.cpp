@@ -19,7 +19,7 @@ static int g_failures = 0;
 int main() {
     using namespace OS;
 
-    {  // one dye parses, with every field
+    {
         Json::Value j;
         j["id"]   = "vanilla:ebony";
         j["name"] = "Ebony Black";
@@ -46,24 +46,13 @@ int main() {
         CHECK(d.cost == 100u);
     }
 
-    {  // the root itself has to be an object: DyesFromJson (Task 2) will hand
-       // this one entry at a time from a hand-edited pack, and an array entry
-       // that is a bare string or number must be dropped rather than crash
-       // reaching for ["id"]
+    {  // the root itself has to be an object: DyesFromJson will hand
         Dye out;
         CHECK(!DyePalette::DyeFromJson(Json::Value(), 100, out));
         CHECK(!DyePalette::DyeFromJson(Json::Value("nope"), 100, out));
     }
 
-    {  // untrusted input is DROPPED, never guessed
-        // Checked after EVERY call below, not once at the end. id and name
-        // are immune to a later case masking an earlier bad write, because a
-        // non-empty string stays non-empty through a later rejection.
-        // colour is NOT immune the same way: noName below hands DyeFromJson a
-        // VALID hex ("FFFFFF"), so a regression that wrote a_out.colour before
-        // finishing validation could leave out.colour.set true right there,
-        // and badHex/shortHex below would then overwrite it back to unset
-        // before a single end-of-block check ever saw it.
+    {  // untrusted input is dropped, never guessed
         Json::Value noId;
         noId["name"] = "Nameless";
         noId["hex"]  = "FFFFFF";
@@ -112,19 +101,6 @@ int main() {
         CHECK(DyePalette::DyeFromJson(j, 100, d));
         CHECK(d.rarity == "Rare");
 
-        // ⚠ d is REUSED, carrying "Rare" in. An absent rarity has to write the
-        // empty one over it rather than leave the previous entry's tier
-        // behind, because a_out belongs to the CALLER and this function cannot
-        // know what is in it: a conditional assignment would give an untiered
-        // dye whatever rarity the buffer arrived carrying, and inheriting
-        // Common is inheriting free.
-        //
-        // ⚠ The reuse is this test's doing, not the shipped caller's.
-        // DyesFromJson declares a fresh Dye inside its loop, so the buffer it
-        // hands over is always clean. The comment here and in DyePalette.cpp
-        // both claimed otherwise until 2026-08-02. The contract is what makes
-        // the unconditional write necessary, and reusing a buffer on purpose
-        // is how that contract gets held.
         Json::Value bare;
         bare["id"]   = "vanilla:ebony";
         bare["name"] = "Ebony Black";
@@ -132,9 +108,6 @@ int main() {
         CHECK(DyePalette::DyeFromJson(bare, 100, d));
         CHECK(d.rarity.empty());
 
-        // a rarity that is not a string is IGNORED rather than fatal: it is
-        // metadata, and losing a colour over it would be a worse trade than
-        // losing its tier
         Json::Value oddRarity;
         oddRarity["id"]     = "eso:x";
         oddRarity["name"]   = "X";
@@ -143,9 +116,6 @@ int main() {
         CHECK(DyePalette::DyeFromJson(oddRarity, 100, d));
         CHECK(d.rarity.empty());
 
-        // ⚠ AND A RARITY THAT IS PRESENT AND BLANK STORES THE SAME THING. It
-        // is byte for byte what an absent key stores, which is what makes it
-        // the one malformed shape the drop count could not see.
         Json::Value blankRarity;
         blankRarity["id"]     = "eso:y";
         blankRarity["name"]   = "Y";
@@ -155,16 +125,7 @@ int main() {
         CHECK(d.rarity.empty());
     }
 
-    {  // ⚠ A DROPPED RARITY IS COUNTED, because dropping it is the same thing
-       // as making the dye FREE. The rules resolve an empty rarity to no tier,
-       // and no tier means no requirement, so a pack that wrote "rarity": 7
-       // hands its colours out at level 1. Keeping the colour is still the
-       // right trade; being quiet about it is not.
-       //
-       // ⚠ ABSENT IS NOT MALFORMED, and only the malformed one is counted.
-       // vanilla.json's twelve dyes carry no "rarity" at all and are
-       // deliberately free, so counting those would put a warning in every
-       // player's log about the shipped file working as designed.
+    {  // A dropped rarity is counted, because dropping it is the same thing
         Json::Value root;
         Json::Value typed;
         typed["id"]     = "eso:a";
@@ -179,13 +140,7 @@ int main() {
         Json::Value absent;
         absent["id"]   = "vanilla:c";
         absent["name"] = "C";
-        absent["hex"]  = "070809";  // no rarity key at all: NOT counted
-        // ⚠ PRESENT AND BLANK IS COUNTED TOO, and it was the one shape that
-        // slipped through. The check asked !isString(), and "" IS a string, so
-        // a key that was typed and left empty parsed, stored the same empty
-        // rarity an absent key stores, and was reported by nobody. Wrote the
-        // key and left it blank is the same author error as wrote the key and
-        // got the type wrong, and both hand the colour out at level 1.
+        absent["hex"]  = "070809";  // no rarity key at all: not counted
         Json::Value blank;
         blank["id"]     = "eso:e";
         blank["name"]   = "E";
@@ -202,14 +157,11 @@ int main() {
         CHECK(tally.raritiesDropped == 2);
         CHECK(out.size() == 4);  // the colour survives losing its tier
         CHECK(out[1].rarity.empty());
-        CHECK(out[2].rarity.empty());  // absent: empty, and NOT counted
+        CHECK(out[2].rarity.empty());  // absent: empty, and not counted
         CHECK(out[3].rarity.empty());
     }
 
-    {  // counted only where the ENTRY survived. A malformed rarity on a dye
-       // that was rejected outright costs nothing, because a dye that never
-       // loaded cannot be free, and counting it would warn about a colour that
-       // is not there.
+    {  // counted only where the entry survived. A malformed rarity on a dye
         Json::Value root;
         Json::Value doomed;
         doomed["id"]     = "eso:d";
@@ -226,9 +178,6 @@ int main() {
     }
 
     {  // FindIn: the pure matching rule, split out of Find so it is testable
-       // without reaching the locked store (the same idiom DyeGate.h uses:
-       // split the decision from the engine walk around it, and the same
-       // shape as MergeDye, a pure function over a caller-supplied vector).
         std::vector<Dye> dyes = {
             Dye{ "pack:a", "A", DyeChannel{ true, 1, 2, 3 }, 10 },
             Dye{ "pack:b", "B", DyeChannel{ true, 4, 5, 6 }, 20 },
@@ -246,10 +195,6 @@ int main() {
         CHECK(!DyePalette::FindIn(dyes, "pack:B").has_value());
         CHECK(!DyePalette::FindIn(dyes, "PACK:a").has_value());
 
-        // A duplicate id should never reach the store (MergeDye is what
-        // refuses it on the way in), but if a caller-built list holds one
-        // anyway, the first entry is authoritative, the same rule MergeDye
-        // enforces at the merge point.
         std::vector<Dye> dup = {
             Dye{ "pack:x", "First", DyeChannel{ true, 1, 1, 1 }, 10 },
             Dye{ "pack:x", "Second", DyeChannel{ true, 2, 2, 2 }, 20 },
@@ -260,9 +205,6 @@ int main() {
     }
 
     {  // Find: the lock-and-copy wrapper around FindIn. This test binary
-       // never calls Load(), so g_dyes stays empty for the whole run and
-       // every id misses here; FindIn above is what tests the matching rule
-       // itself, against a store this file can actually seed.
         CHECK(!DyePalette::Find("vanilla:ebony").has_value());
         CHECK(!DyePalette::Find("").has_value());
     }
@@ -277,7 +219,7 @@ int main() {
         Json::Value bad;
         bad["id"]   = "vanilla:b";
         bad["name"] = "B";
-        bad["hex"]  = "zzzzzz";        // malformed: this ENTRY is dropped
+        bad["hex"]  = "zzzzzz";        // malformed: this entry is dropped
         Json::Value alsoGood;
         alsoGood["id"]   = "vanilla:c";
         alsoGood["name"] = "C";
@@ -294,13 +236,6 @@ int main() {
     }
 
     {  // a root that is not a JSON object must be dropped whole, not indexed.
-       // jsoncpp's operator[] only tolerates object or null on the left; an
-       // array or a string root is neither, and indexing it throws
-       // Json::LogicError instead of politely returning a null member. A
-       // pack author shipping a bare array, [ { "id": ... } ], is a natural
-       // and common JSON shape, and a parseable file with the wrong root
-       // shape must be skipped like any other malformed pack, never crash
-       // the game at kDataLoaded.
         Json::Value arrayRoot(Json::arrayValue);
         Json::Value entry;
         entry["id"]   = "vanilla:f";
@@ -332,11 +267,8 @@ int main() {
         CHECK(out.empty());
     }
 
-    {  // "dyes" holding bare strings and numbers: each array ENTRY reaches
-       // DyeFromJson one at a time, which drops anything that is not an
-       // object rather than crash reaching for ["id"]. This is the case
-       // the comment on the DyeFromJson root-object test above promised
-       // would be covered once DyesFromJson existed to hand entries over.
+    {  // "dyes" holding bare strings and numbers: each array entry reaches
+       // DyeFromJson one at a time, which drops anything that is not an object rather than crash reaching for ["id"]
         Json::Value root;
         root["dyes"].append(Json::Value("just a string"));
         root["dyes"].append(Json::Value(42));
@@ -354,10 +286,7 @@ int main() {
         CHECK(out[0].id == "vanilla:e");
     }
 
-    {  // DyesFromJson APPENDS rather than clears: Load relies on this to
-       // fold one file's entries onto what earlier files already
-       // contributed, so a pre-seeded vector must come back with its
-       // existing entry untouched and the new one added after it.
+    {  // DyesFromJson appends rather than clears: Load relies on this to
         Json::Value root;
         Json::Value only;
         only["id"]   = "vanilla:d";
@@ -373,7 +302,7 @@ int main() {
         CHECK(out[1].id == "vanilla:d");  // appended after it
     }
 
-    {  // an id claimed twice: the FIRST wins, deterministically, and the loser is
+    {
        // reported so a pack conflict is not silent
         std::vector<Dye> merged;
         Dye first{ "pack:x", "First", DyeChannel{ true, 1, 1, 1 }, 10 };
@@ -384,8 +313,7 @@ int main() {
         CHECK(merged[0].name == "First");
     }
 
-    {  // two DIFFERENT ids both succeed and both land, in order: only the
-       // collision path was covered before this
+    {  // two different ids both succeed and both land, in order
         std::vector<Dye> merged;
         Dye a{ "pack:a", "A", DyeChannel{ true, 1, 1, 1 }, 10 };
         Dye b{ "pack:b", "B", DyeChannel{ true, 2, 2, 2 }, 20 };
@@ -398,7 +326,7 @@ int main() {
 
     // ---- the special-dye keys: hex2, mode, gloss and sheen ----------------
 
-    {  // ⚠ EVERY EXISTING ENTRY PARSES UNCHANGED. All 318 shipped dyes across
+    {
        // eso.json and vanilla.json carry none of the new keys, and a parser that
        // quietly changed their meaning would repaint the whole palette.
         Json::Value j;
@@ -413,9 +341,6 @@ int main() {
         CHECK(d.colour.r2 == 0 && d.colour.g2 == 0 && d.colour.b2 == 0);
         CHECK(!d.colour.palette.sheenSet);
         CHECK(!d.colour.palette.glossSet);
-        // And the finish block is left entirely alone rather than zeroed, which
-        // is the difference between "no gloss" and "gloss 0". kDyeNeutral is what
-        // means no change; 0 would flatten every highlight it touched.
         CHECK(d.colour.palette.gloss == kDyeNeutral);
     }
 
@@ -449,8 +374,8 @@ int main() {
         CHECK(modeOf("flat") == 0);
         CHECK(modeOf("nacre") == 1);
         CHECK(modeOf("iridescent") == 2);
-        // The envmask modes (2026-09-04): the shape's own environment mask
-        // draws the metal-versus-cloth line these three read.
+        // The envmask modes: the shape's own environment mask draws the
+        // metal-versus-cloth line these three read.
         CHECK(modeOf("metal") == 3);
         CHECK(modeOf("cloth") == 4);
         CHECK(modeOf("twotone") == 5);
@@ -459,8 +384,6 @@ int main() {
     }
 
     {  // The blend key, on exactly the mode's terms. Absent means the dye
-       // defers to the install's setting, which is what all 318 shipped dyes
-       // do by naming no key at all.
         auto blendOf = [](const char* b) {
             Json::Value j;
             j["id"]    = "x";
@@ -477,14 +400,10 @@ int main() {
         CHECK(blendOf("overlay") == 4);
         CHECK(blendOf("colour") == 5);
         CHECK(blendOf("luminosity") == 6);
-        // ⚠ AN UNKNOWN SPELLING DEFERS RATHER THAN REFUSING, so a pack written
+        // An unknown spelling defers rather than refusing, so a pack written
         // against a later build loses its blend and keeps its colour.
         CHECK(blendOf("hardlight") == 0);
         CHECK(blendOf("") == 0);
-        // ⚠ "color" IS THE SAME CURVE AS "colour" AND THIS ONCE ASSERTED THE
-        // OPPOSITE. DyeTexture::BlendFromName has always taken both spellings,
-        // so a pack author writing either gets what the settings picker calls
-        // Colour. The writer still emits "colour" alone.
         CHECK(blendOf("color") == 5);
         CHECK(blendOf("colour") == 5);
 
@@ -496,9 +415,6 @@ int main() {
         CHECK(DyePalette::DyeFromJson(none, 0, plain));
         CHECK(plain.colour.blend == 0);  // absent is the deferring value
 
-        // ⚠ AND A WRONG TYPE COSTS THE BLEND, NOT THE ENTRY, matching the mode
-        // below and the rarity: a blend is metadata, and the colour is worth
-        // more than it.
         Json::Value wrong;
         wrong["id"]    = "x";
         wrong["name"]  = "x";
@@ -509,7 +425,7 @@ int main() {
         CHECK(w.colour.blend == 0);
     }
 
-    {  // ⚠ A MODE OF THE WRONG TYPE IS FLAT, NOT A REFUSAL, matching how rarity
+    {  // A mode of the wrong type is flat, not a refusal, matching how rarity
        // already treats a wrong type: the colour is worth more than the ramp.
         Json::Value j;
         j["id"]   = "x";
@@ -521,10 +437,7 @@ int main() {
         CHECK(d.colour.mode == 0);
     }
 
-    {  // ⚠ hex2 WITHOUT A MODE IS STILL FLAT. Two stops mean nothing without a
-       // ramp to run them through, and silently promoting to nacre would make a
-       // typo change how a dye looks. The stops are still STORED, so adding the
-       // mode later is a one-word edit rather than a re-author.
+    {  // hex2 without a mode is still flat. Two stops mean nothing without a
         Json::Value j;
         j["id"]   = "x";
         j["name"] = "x";
@@ -537,7 +450,7 @@ int main() {
         CHECK(d.colour.r2 == 0xFF);
     }
 
-    {  // A mode with no hex2 keeps the mode and sets no second stop, which paints
+    {
        // the dye's own colour: the ramp runs between it and itself.
         Json::Value j;
         j["id"]   = "x";
@@ -568,7 +481,7 @@ int main() {
         CHECK(d.colour.palette.sheenB == 0xFF);
     }
 
-    {  // ⚠ THE TWO PRESENCE BITS STAY INDEPENDENT, which is the fault DyeMaterial's
+    {
        // own header records: under one bit a gloss with no sheen wrote
        // specularColor black and put the shape's highlight out.
         Json::Value j;
@@ -592,7 +505,7 @@ int main() {
         CHECK(e.colour.palette.sheenSet);
     }
 
-    {  // flake: optional, clamped like gloss, absent means none — which is every
+    {
        // dye that existed before sparkle did.
         auto flakeOf = [](int f) {
             Json::Value j;
@@ -628,9 +541,7 @@ int main() {
         CHECK(e.colour.flake == 0);
     }
 
-    {  // "cut", the per-piece "Metal starts" byte (2026-09-04): optional,
-       // clamped like flake, absent means 128, which is "the dye says
-       // nothing" and the halfway cut every mask measured wanted.
+    {  // "cut", the per-piece "Metal starts" byte: optional,
         auto cutOf = [](int c) {
             Json::Value j;
             j["id"]   = "x";
@@ -665,7 +576,7 @@ int main() {
         CHECK(e.colour.cut == 128);
     }
 
-    {  // gloss is clamped rather than wrapped, in both directions. A pack author
+    {
        // typing 400 gets the ceiling, not 144.
         auto glossOf = [](int g) {
             Json::Value j;
@@ -706,7 +617,7 @@ int main() {
         CHECK(!DyePalette::DyeFromJson(j, 0, d));
     }
 
-    {  // The strict six-digit rule is the SHARED one, so hex2 refuses everything
+    {
        // hex refuses: a leading hash, a three-digit shorthand, trailing text.
         for (const char* bad : { "#FF0000", "F00", "FF00000", "GG0000", "" }) {
             Json::Value j;
@@ -719,12 +630,6 @@ int main() {
         }
     }
 
-    // ---- which dye is this channel wearing (OS-201) ----------------------
-    //
-    // The match is ApplyPaletteDye run forwards, so these tests are really
-    // asking whether the merge and the recognition still agree. A field added
-    // to the merge and not to the match would fail the round trip below
-    // without anyone editing this file, which is the property being bought.
     {
         auto make = [](const char* id, std::uint8_t r, std::uint8_t g,
                        std::uint8_t b) {
@@ -753,9 +658,7 @@ int main() {
             CHECK(m.dye.has_value() && m.dye->id == "p:red");
         }
 
-        {  // ⚠ THE PLAYER'S OWN FIELDS MUST NOT LOSE THE NAME. Weakening a
-           // colour or overriding its finish is still wearing that dye, and
-           // this is the case a hand-written field list would have got wrong.
+        {  // The player's own fields must not lose the name. Weakening a
             auto ch     = ApplyPaletteDye(DyeChannel{}, pal[0].colour);
             ch.strength = 40;
             ch.player.glossSet = true;
@@ -774,15 +677,15 @@ int main() {
             CHECK(!m.dye.has_value());
         }
 
-        {  // ⚠ A FINISH IS PART OF THE IDENTITY. Same rgb, different ramp, so
-           // the flat red dye must NOT claim a channel carrying a pearl.
+        {  // A finish is part of the identity. Same rgb, different ramp, so
+           // the flat red dye must not claim a channel carrying a pearl.
             auto ch  = ApplyPaletteDye(DyeChannel{}, pal[0].colour);
             ch.mode  = 2;
             const auto m = DyePalette::FindAppliedIn(pal, ch);
             CHECK(m.matches == 0);
         }
 
-        {  // ⚠ A TIE IS REFUSED RATHER THAN BROKEN BY FILE ORDER, and the count
+        {  // A tie is refused rather than broken by file order, and the count
            // is what separates it from "no palette dye made this".
             auto tie = pal;
             tie.push_back(make("other:red", 0xFF, 0, 0));
@@ -793,7 +696,7 @@ int main() {
         }
     }
 
-    // ---- ordering the grid by hue (OS-202) --------------------------------
+    // ---- ordering the grid by hue --------------------------------
     {
         auto key = [](std::uint8_t r, std::uint8_t g, std::uint8_t b) {
             DyeChannel c{};
@@ -802,7 +705,7 @@ int main() {
             return DyePalette::HueKeyOf(c);
         };
 
-        {  // ⚠ EVERY GREY IS NEUTRAL, INCLUDING THE TWO ENDS. Black and white
+        {  // Every grey is neutral, including the two ends. Black and white
            // are the ones a tolerance-based check gets right by accident and a
            // hue calculation gets wrong on purpose.
             for (int v : { 0x00, 0x0F, 0x80, 0xC0, 0xFF }) {
@@ -816,7 +719,7 @@ int main() {
             }
         }
 
-        {  // ⚠ A DESATURATED COLOUR IS STILL A COLOUR. One byte apart is not
+        {  // A desaturated colour is still a colour. One byte apart is not
            // grey, and dragging it into the grey run is the failure the zero
            // test in the .cpp is written against.
             const auto k = key(0x81, 0x80, 0x80);
@@ -835,10 +738,7 @@ int main() {
             CHECK(magenta.hue > 171);
         }
 
-        {  // ⚠ THE WEDGE BELOW RED WRAPS TO THE TOP RATHER THAN GOING NEGATIVE.
-           // A hue just under red is the one case the sixth arithmetic can
-           // produce a negative, and a byte cast would have folded it onto a
-           // green.
+        {  // The wedge below red wraps to the top rather than going negative.
             const auto k = key(0xFF, 0x00, 0x20);
             CHECK(!k.neutral);
             CHECK(k.hue > 200);

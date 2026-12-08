@@ -9,12 +9,7 @@
 #include <cstdlib>
 
 namespace OS::JsonCodec {
-
     namespace {
-        // Named, not numeric - "kind" on a slot entry set this precedent
-        // ("hide"/"style"/"passthrough") because this file backs a
-        // hand-editable authoring surface (see PRESETS.md), unlike orefit's
-        // numeric encoding which no preset author is expected to hand-write.
         const char* HairJsonName(HairMode a_mode) {
             switch (a_mode) {
                 case HairMode::kShow: return "show";
@@ -29,26 +24,19 @@ namespace OS::JsonCodec {
             return HairMode::kAuto;  // includes "auto" and anything unrecognised
         }
 
-        // Hex RRGGBB, because that is what a human editing an exported outfit by
-        // hand expects to see and can paste from any colour picker on earth.
         std::string HairTintJsonName(const HairTint& a_tint) {
             char buf[7]{};
             std::snprintf(buf, sizeof(buf), "%02X%02X%02X", a_tint.r, a_tint.g, a_tint.b);
             return buf;
         }
 
-        // Hair's view of the shared colour rule. Delegates so there is exactly
-        // one parser: see ColourFromHex below for why that matters.
         HairTint HairTintFromJsonName(const std::string& a_hex) {
             const auto c = ColourFromHex(a_hex);
             return HairTint{ c.set, c.r, c.g, c.b };
         }
 
-        // A schema version read that cannot throw: a hand-edited "version": "2"
-        // (string) is junk to reject, not a Json::LogicError to crash on. Bool
-        // and non-integral reals are junk too; isIntegral() excludes both. 0 is
-        // a safe "reject" sentinel for both callers - kPresetVersion is 1 and
-        // the unsupported-hair schema is 2, neither is ever 0.
+        // A schema version read that cannot throw: a hand-edited "version": "2" (string) is junk to reject, not a
+        // Json::LogicError to crash on
         int ReadSchemaVersion(const Json::Value& a_root) {
             const auto& v = a_root["version"];
             return v.isIntegral() ? v.asInt() : 0;
@@ -86,12 +74,6 @@ namespace OS::JsonCodec {
     }
 
     namespace {
-
-        // Whether a channel says anything a bare RRGGBB string cannot carry.
-        // The field list IS the wire format below: a member added to
-        // DyeChannel that matters to the paint has to appear in all three of
-        // this test, ChannelToJson and ChannelFromJson, or the pearl bug this
-        // trio fixes comes straight back for the new field.
         [[nodiscard]] bool ChannelIsPlain(const DyeChannel& a_ch) {
             return a_ch.strength == 255 && a_ch.mode == 0 && !a_ch.secondSet &&
                    a_ch.flake == 0 && a_ch.blend == 0 && a_ch.cut == 128 &&
@@ -105,14 +87,6 @@ namespace OS::JsonCodec {
             return rgb;
         }
 
-        // One dyed channel as JSON. A plain colour stays the bare hex string
-        // it always was, so every outfit dyed before modes existed encodes
-        // byte-identically; anything the string cannot say - the ramp and
-        // second stop that make a pearl a pearl, the flake, the blend, the
-        // finish blocks - rides an object instead. That distinction is the
-        // whole fix for the field report "pearlescent dyes always come back
-        // single colour": this encoder used to write the hex alone, so the
-        // profile's embedded outfit re-imported as a flat dye.
         [[nodiscard]] Json::Value ChannelToJson(const DyeChannel& a_ch) {
             if (ChannelIsPlain(a_ch)) {
                 return Json::Value(ColourToHex(a_ch));
@@ -199,7 +173,6 @@ namespace OS::JsonCodec {
             }
             return ch;
         }
-
     }  // namespace
 
     Json::Value OutfitToJson(const Outfit& a_outfit) {
@@ -234,11 +207,6 @@ namespace OS::JsonCodec {
         }
         o["slots"] = std::move(slots);
 
-        // Optional body dimension. Omitting defaults keeps legacy outfit and
-        // preset files stable while allowing the global library to persist the
-        // same per-outfit OBody state as the co-save codec.
-        // A custom preset owns the morph when both fields are present. Keep
-        // the file canonical as well as enforcing that rule on decode.
         if (a_outfit.customBodyPresetId.empty() && !a_outfit.obodyPreset.empty()) {
             o["obodyPreset"] = a_outfit.obodyPreset;
         }
@@ -252,51 +220,27 @@ namespace OS::JsonCodec {
             o["pushUp"] = static_cast<unsigned int>(a_outfit.pushUp);
         }
 
-        // Separate dimension from the body block above (nothing to do with
-        // OBody) - same "omit the default" rule so a pre-hair outfit file
-        // round-trips byte-identical.
         if (a_outfit.hair != HairMode::kAuto) {
             o["hair"] = HairJsonName(a_outfit.hair);
         }
 
-        // Omit the default, same rule as hair visibility and OBody above, so an
-        // outfit file written before this feature stays unchanged.
         if (a_outfit.hairTint.set) {
             o["hairColor"] = HairTintJsonName(a_outfit.hairTint);
         }
 
-        // The eye colours ride the same shape as hair: one RGB each, omitted
-        // when unset, hex a human can paste from any colour picker.
         if (a_outfit.eyeTint.set) {
             o["eyeColor"] = HairTintJsonName(a_outfit.eyeTint);
         }
         if (a_outfit.scleraTint.set) {
             o["scleraColor"] = HairTintJsonName(a_outfit.scleraTint);
         }
-        // ⚠ THE SECOND EYE COLOUR RIDES HERE FOR THE REASON THE OTHER TWO DO.
-        // Each eye colour was added to this file the day it landed, so that an
-        // EXPORTED outfit keeps it: the co-save carries them anyway, and this
-        // is the path that crosses between saves and between players. A field
-        // the co-save keeps and the export drops makes one outfit render two
-        // ways depending on which door it came back through.
         if (a_outfit.eyeTint2.set) {
             o["eyeColor2"] = HairTintJsonName(a_outfit.eyeTint2);
         }
-        // ⚠ AND THE EYE'S BLEND, WHICH IS THE ONE NON-COLOUR FIELD HERE. Every
-        // other blend in the mod is a per-channel byte and no dye channel extra
-        // rides this file at all (strength, mode, the stops, flake and the
-        // finish blocks are all absent by the same rule), but the eye's blend
-        // is not on a channel: it is an outfit field beside the tints above,
-        // and dropping it exports an outfit whose eyes render through a
-        // different curve than the one that was saved.
         if (a_outfit.eyeBlend != 0) {
             o["eyeBlend"] = static_cast<Json::UInt>(a_outfit.eyeBlend);
         }
 
-        // Hair STYLE, same omit-the-default rule. Written as mod + id rather
-        // than as a name: a head part's name is not unique across a load order
-        // and does not survive a mod renaming its records, while the pair is
-        // exactly what every other form reference in this file already uses.
         if (!a_outfit.hairStyle.Empty()) {
             Json::Value hs(Json::objectValue);
             hs["mod"] = a_outfit.hairStyle.modName;
@@ -306,9 +250,6 @@ namespace OS::JsonCodec {
             o["hairStyle"] = std::move(hs);
         }
 
-        // Eye and brow type (OS-161), on the hair style's exact terms: mod plus
-        // id, omitted entirely when empty, so an outfit that names neither
-        // serializes byte-identically to a file written before they existed.
         const auto putHeadPart = [&o](const char* a_field, const StyleRefKey& a_key) {
             if (a_key.Empty()) {
                 return;
@@ -324,16 +265,8 @@ namespace OS::JsonCodec {
         putHeadPart("brows", a_outfit.brows);
         putHeadPart("facialHair", a_outfit.facialHair);
 
-        // Head-part slots this load order invented (horns, cat ears). Omitted
-        // entirely when the outfit names none, which is the same omit-the-
-        // default rule the dyes below follow, so an outfit made on a rig with
-        // no such mods serializes byte-identically to a pre-feature file.
-        //
-        // The slot NUMBER is written into each entry rather than used as a key
-        // name, because it is a number that belongs to whichever mod claimed
-        // it and a hand-edited file should be able to say so plainly.
         if (!a_outfit.customHeadParts.empty()) {
-            Json::Value slots(Json::arrayValue);
+            Json::Value heads(Json::arrayValue);
             for (const auto& part : a_outfit.customHeadParts) {
                 Json::Value v(Json::objectValue);
                 v["slot"]   = part.slot;
@@ -341,16 +274,11 @@ namespace OS::JsonCodec {
                 char slotHex[16];
                 std::snprintf(slotHex, sizeof(slotHex), "0x%06X", part.key.localFormID);
                 v["id"] = slotHex;
-                slots.append(std::move(v));
+                heads.append(std::move(v));
             }
-            o["customHeadParts"] = std::move(slots);
+            o["customHeadParts"] = std::move(heads);
         }
 
-        // Dye, same omit-the-default rule as everything above: only dyed slots
-        // appear, and only their SET channels, so an undyed outfit serializes
-        // byte-identically to a pre-dye file. Colours use the same bare
-        // RRGGBB hex the hairColor field does, keyed by channel name, keyed
-        // in turn by the same editor slot number the slots array speaks.
         Json::Value dyes(Json::arrayValue);
         for (std::uint32_t bit = 0; bit < kBitCount; ++bit) {
             const auto& dye = a_outfit.DyeFor(bit);
@@ -359,14 +287,6 @@ namespace OS::JsonCodec {
             }
             Json::Value d(Json::objectValue);
             d["slot"] = bit + 30;
-            // A "colours" ARRAY, position by position, rather than the three
-            // named keys this used to write. Once a garment can have eight
-            // pieces there is no name for the sixth, and the array is the same
-            // shape a saved dye scheme already uses. An unset channel is null
-            // rather than absent, because the mapping onto a garment is BY
-            // ORDER: closing a gap would move every later colour onto the wrong
-            // piece. Trailing unset channels are trimmed, so a one-colour slot
-            // still writes one entry.
             std::size_t last = 0;
             for (std::size_t c = 0; c < kDyeChannelCount; ++c) {
                 if (dye.channels[c].set) {
@@ -389,11 +309,6 @@ namespace OS::JsonCodec {
             o["dyes"] = std::move(dyes);
         }
 
-        // Weapon dimension (weapon + quiver transmog), same shape as the
-        // slots array above but keyed by weapon-class name instead of an
-        // editor slot number. Omitted entirely when every weapon entry is
-        // passthrough, so an armor-only outfit serializes byte-identically
-        // to a pre-weapons-array (0.1.1-era) file.
         Json::Value weapons(Json::arrayValue);
         const auto appendWeapon = [&](WeaponClass a_class, WeaponHand a_hand,
                                       const SlotEntry& a_entry) {
@@ -453,13 +368,10 @@ namespace OS::JsonCodec {
         a_out.orefit      = ORefitMode::kDefault;
         if (refit.isUInt()) {
             const auto value = refit.asUInt();
-            if (value <= static_cast<unsigned int>(ORefitMode::kForceOff)) {
+            if (value <= static_cast<unsigned int>(ORefitMode::kFollowOBody)) {
                 a_out.orefit = static_cast<ORefitMode>(value);
             }
         }
-        // Range checked on the way in like orefit above, so a byte from a build
-        // with more levels than this one reads as off rather than as a mode the
-        // recipe table has no arm for.
         const auto& push = a_json["pushUp"];
         a_out.pushUp     = PushUpMode::kNone;
         if (push.isUInt()) {
@@ -486,20 +398,12 @@ namespace OS::JsonCodec {
         a_out.eyeTint2          = eyeColor2.isString()
                                      ? HairTintFromJsonName(eyeColor2.asString())
                                      : HairTint{};
-        // ⚠ AN UNREADABLE OR OUT-OF-RANGE BLEND DEFERS, on DyeBlend.h's own
-        // rule: the byte's zero means "use this surface's default", which is
-        // what every outfit written before the field existed decodes to.
-        // ChoiceFromByte answers kDefault for anything it does not know, so a
-        // hand-edited file costs the eye its curve rather than its colour.
         const auto& eyeBlend = a_json["eyeBlend"];
         a_out.eyeBlend       = eyeBlend.isIntegral()
                                    ? static_cast<std::uint8_t>(OS::DyeBlend::ChoiceFromByte(
                                          static_cast<std::uint8_t>(
                                              std::clamp(eyeBlend.asInt(), 0, 255))))
                                    : 0u;
-        // Absent, malformed or half-filled all mean "no hair style". A partial
-        // reference cannot resolve to a head part, so accepting one would turn
-        // an obvious omission here into a silent no-op much later.
         const auto& hairStyle = a_json["hairStyle"];
         a_out.hairStyle       = StyleRefKey{};
         if (hairStyle.isObject()) {
@@ -511,10 +415,6 @@ namespace OS::JsonCodec {
                 a_out.hairStyle = std::move(key);
             }
         }
-        // Eyes and brows, with the hair style's strictness for the same reason:
-        // a half-filled reference cannot resolve to a head part, so accepting
-        // one would turn an obvious omission in the file into a silent no-op
-        // much later, on someone else's character.
         const auto takeHeadPart = [&a_json](const char* a_field) {
             StyleRefKey  out{};
             const auto&  v = a_json[a_field];
@@ -533,10 +433,6 @@ namespace OS::JsonCodec {
         a_out.eyes       = takeHeadPart("eyes");
         a_out.brows      = takeHeadPart("brows");
         a_out.facialHair = takeHeadPart("facialHair");
-        // Invented head-part slots. Reset then fill, like every field above,
-        // and each entry is taken only when it names both a slot and a part:
-        // an imported file is untrusted, and a half-read entry would put a
-        // stranger's horns on the player.
         a_out.customHeadParts.clear();
         if (const auto& slots = a_json["customHeadParts"]; slots.isArray()) {
             for (const auto& entry : slots) {
@@ -558,19 +454,9 @@ namespace OS::JsonCodec {
                 if (key.localFormID == 0) {
                     continue;
                 }
-                // Through the setter, so the one-entry-per-slot rule holds for
-                // an imported file exactly as it does for one the editor wrote.
                 a_out.SetCustomHeadPart(slot, std::move(key));
             }
         }
-        // ⚠⚠ THE SLOTS ARE DECODED BEFORE THE DYES, AND THE ORDER IS LOAD
-        // BEARING. An armour dye is keyed by (slot, garment) since the restyle
-        // fix, so SetDye below resolves the bit through whatever garment this
-        // loop has just put there. Run the dye loop first and every colour keys
-        // to an EMPTY garment, the styles then arrive, and the outfit reads as
-        // undyed: that is exactly what happened, and ProfileCodecTests caught
-        // it. The binary codec has the same dependency and states it at the
-        // armour dye block; this is the same rule spelled in JSON.
         for (const auto& s : a_json["slots"]) {
             if (!s.isObject()) {
                 continue;
@@ -597,10 +483,6 @@ namespace OS::JsonCodec {
                 }
             }
         }
-        // Dye. Reset-then-fill like every field above, and the same strictness
-        // as hairColor: a channel is either six hex digits or it decodes to
-        // "leave this alone" - an imported file is untrusted, and a half-parsed
-        // colour would land on the user's gear.
         for (std::uint32_t bit = 0; bit < Outfit::kBitCount; ++bit) {
             for (std::size_t c = 0; c < kDyeChannelCount; ++c) {
                 a_out.SetDye(bit, static_cast<DyeChannelId>(c), DyeChannel{});
@@ -615,18 +497,10 @@ namespace OS::JsonCodec {
                 continue;
             }
             const auto dyeBit = BitForEditorSlot(dyeSlot);
-            // The "colours" array is what this writes now. The three named keys
-            // are still READ, because presets and exports written before the
-            // widening use them and there is no reason to strand a file that
-            // parses perfectly well. A file carrying both is taken at its array,
-            // which is the one this version would have produced.
             const auto& colours = d["colours"];
             if (colours.isArray()) {
                 const auto n = std::min<std::size_t>(colours.size(), kDyeChannelCount);
                 for (std::size_t c = 0; c < n; ++c) {
-                    // A string is the plain colour it always was; an object is
-                    // the rich form ChannelToJson writes for a pearl. A null
-                    // gap or junk decodes to "channel off" either way.
                     const auto col = ChannelFromJson(
                         colours[static_cast<Json::ArrayIndex>(c)]);
                     if (col.set) {
@@ -722,9 +596,6 @@ namespace OS::JsonCodec {
 
         a_out.outfit = Outfit{};
         JsonToOutfit(a_root, a_out.outfit);  // same object: name + slots + weapons
-        // Usable-content gate: any non-passthrough armor slot OR weapon entry
-        // counts (ChangedSlotCount vs a default outfit covers both dimensions)
-        // - a weapons-only preset is a perfectly good preset.
         if (ChangedSlotCount(Outfit{}, a_out.outfit) == 0) {
             a_error = "no usable \"slots\" or \"weapons\" entries (a preset must "
                       "style or hide at least one armor slot 30-61 or weapon class)";
@@ -737,7 +608,7 @@ namespace OS::JsonCodec {
                              const std::string& a_description,
                              const std::vector<std::string>& a_requires) {
         Json::Value root = OutfitToJson(a_outfit);
-        root.removeMember("favorite");  // meaningless in a shipped preset
+        root.removeMember("favorite");
         root["version"]     = kPresetVersion;
         root["author"]      = a_author;
         root["description"] = a_description;
@@ -770,19 +641,6 @@ namespace OS::JsonCodec {
         if (!a_json.isObject()) {
             return false;
         }
-        // v3 gate (OS-248). Any other version is outdated rather than corrupt:
-        // reject wholesale so every entry re-measures once under the current
-        // admission rules. v1 predates the FSMP path, so its SMP declines are
-        // all wrong now.
-        //
-        // ⚠⚠ THE BUMP IS THE POINT, NOT BOOKKEEPING. A verdict is only as good
-        // as the rule that produced it, and v2 was written by a partition gate
-        // that refused any single-partition mesh whose bone map was shorter
-        // than its bone list. That rule was measured wrong on 2026-08-21 and
-        // removed, so every decline it persisted is a mesh that may well be
-        // fine. Keeping the file would leave those styles greyed out for good
-        // with no way back short of deleting it by hand, which is exactly the
-        // failure the session-scoped declines exist to avoid.
         if (ReadSchemaVersion(a_json) != 3) {
             return false;
         }
@@ -798,9 +656,6 @@ namespace OS::JsonCodec {
             k.modName     = e.get("mod", "").asString();
             k.localFormID = static_cast<std::uint32_t>(
                 std::strtoul(e.get("id", "0").asString().c_str(), nullptr, 16));
-            // A local id of 0 is no head part, and covers unparseable ids too
-            // (strtoul answers 0 for junk). Same skip-not-fail tolerance as
-            // every other reader here.
             if (k.modName.empty() || k.localFormID == 0) {
                 continue;
             }
@@ -808,5 +663,4 @@ namespace OS::JsonCodec {
         }
         return true;
     }
-
 }  // namespace OS::JsonCodec

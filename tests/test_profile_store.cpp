@@ -1,7 +1,3 @@
-// Profile store tests: filesystem CRUD against a temp directory, the same
-// harness shape as the body preset store's. Profile content reuses the
-// real-capture values test_profilecodec.cpp documents (the purp colour, the
-// Sindra OBody preset, the UBE nail overlay).
 #include "ProfileStore.h"
 
 #include <cstdlib>
@@ -53,7 +49,7 @@ int main() {
     CHECK(!store.NameAvailable("ARIA"));
     CHECK(store.NameAvailable("ARIA", "Aria"));  // her own name is not taken
 
-    {  // saving the same name again replaces the file rather than uniquify
+    {
         auto again = Forge("Aria");
         again.skin = ProfileCodec::SkinBlock{ "UBE-2" };
         CHECK(store.Save(again, error));

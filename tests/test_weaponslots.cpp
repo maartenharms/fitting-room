@@ -20,19 +20,6 @@ static int g_failures = 0;
 int main() {
     using namespace OS;
     {  // ---- rebuilding a visual-only weapon ------------------------------
-       // ⚠ EVERY MAIN-HAND SLOT, NOT THE THREE BACK ONES. This started as
-       // {37, 38, 40} on the reasoning that only an intrinsically two-handed or
-       // back slot names its hand without guessing, so a follower carrying an
-       // engine-owned weapon that is absent from inventory could have a default
-       // BOW restyled and nothing else. A sword, dagger, war axe, mace or staff
-       // in the same situation was refused and simply never transmogged (user
-       // 2026-08-07, "this can happen not just for a bow").
-       //
-       // The guess was never needed. This header's own IsMainHandWeaponBipedSlot
-       // states the rule: AttachWeapon stages the main hand in the class's slot
-       // (33..40) and the OFF hand in the race's shield slot, so a weapon FOUND
-       // in 33..40 is main-hand by construction. There is nothing left to be
-       // ambiguous about, and the narrow set was caution rather than a limit.
         CHECK(IsUnambiguousVisualWeaponSlot(33));  // sword
         CHECK(IsUnambiguousVisualWeaponSlot(34));  // dagger
         CHECK(IsUnambiguousVisualWeaponSlot(35));  // war axe
@@ -42,17 +29,8 @@ int main() {
         CHECK(IsUnambiguousVisualWeaponSlot(39));  // staff
         CHECK(IsUnambiguousVisualWeaponSlot(40));  // crossbow
 
-        // ⚠ 41 IS AMMO AND STAYS OUT. A quiver has no hand at all, AttachWeapon
-        // rejects it, and REAugments reaches it through its own ammo entry
-        // point. Letting it in here would hand ammo to the weapon attach.
         CHECK(!IsUnambiguousVisualWeaponSlot(41));
-        // ⚠ AND SO DOES 32, WHICH IsMainHandWeaponBipedSlot DOES ACCEPT. That
-        // predicate answers "is this slot a hand signal" and 32 is the body,
-        // reached only because the range starts there. Nothing stages a weapon
-        // in it, so rebuilding one out of it would be acting on a garment.
         CHECK(!IsUnambiguousVisualWeaponSlot(32));
-        // Below the weapon range: the off-hand/editor slots, which the caller
-        // reaches by a form-checked scan rather than by this predicate.
         CHECK(!IsUnambiguousVisualWeaponSlot(9));
         CHECK(!IsUnambiguousVisualWeaponSlot(0));
     }
@@ -93,9 +71,6 @@ int main() {
     }
 
     {  // A forced model reattach must restore either equipped hand to its
-       // drawn presentation. Only the right uses virtual 0xB4. The left uses
-       // its exact biped clone so same-form dual wield cannot steal child[0]
-       // from a shared sheath node.
         CHECK(DrawnWeaponRepairFor(false, false) ==
               DrawnWeaponRepair::None);
         CHECK(DrawnWeaponRepairFor(false, true) ==
@@ -105,17 +80,11 @@ int main() {
         CHECK(DrawnWeaponRepairFor(true, true) ==
               DrawnWeaponRepair::ReparentLeftClone);
 
-        // Field evidence from the failed build: the rebuilt third-person
-        // offhand clone was on WeaponSwordLeft (the hip), while first person
-        // was already on SHIELD (the left-hand attachment node).
         CHECK(OffHandCloneNeedsHandReparent(true, "WeaponSwordLeft"));
         CHECK(OffHandCloneNeedsHandReparent(true, ""));
         CHECK(!OffHandCloneNeedsHandReparent(true, "SHIELD"));
         CHECK(!OffHandCloneNeedsHandReparent(false, "WeaponSwordLeft"));
 
-        // Inventory/menu entry may transiently report a sheathed actor state
-        // even while the existing 3D is still visibly hand-parented. Preserve
-        // that visual truth across the equipment rebuild.
         CHECK(PreserveDrawnWeaponPlacement(false, "WEAPON"));
         CHECK(PreserveDrawnWeaponPlacement(false, "SHIELD"));  // drawn bow
         CHECK(!PreserveDrawnWeaponPlacement(false, "WeaponSword"));
@@ -123,9 +92,8 @@ int main() {
         CHECK(PreserveDrawnWeaponPlacement(true, "WeaponSword"));
     }
 
-    {  // The compact row X replaces the old side button: an explicit
-       // per-hand value first falls back to Both; inherited/legacy rows clear
-       // to the real weapon for that scope.
+    {  // The compact row X: an explicit per-hand value first falls back to
+       // Both; inherited/legacy rows clear to the real weapon for that scope.
         CHECK(ClearWeaponHandActionFor(WeaponHand::Both, false) ==
               WeaponHandClearAction::UseRealWeapon);
         CHECK(ClearWeaponHandActionFor(WeaponHand::Right, false) ==
@@ -146,7 +114,7 @@ int main() {
         CHECK(ClassFromAnimType(9) == WeaponClass::Crossbow);
     }
 
-    {  // ClassFromAnimType: hand-to-hand (0) and out-of-range values are not styleable
+    {
         CHECK(ClassFromAnimType(0) == std::nullopt);
         CHECK(ClassFromAnimType(10) == std::nullopt);
         CHECK(ClassFromAnimType(255) == std::nullopt);
@@ -209,8 +177,8 @@ int main() {
             seen[i]      = ClassLabelKey(c);
             CHECK(!seen[i].empty());
         }
-        CHECK(std::string_view(ClassLabelKey(WeaponClass::Sword)) == "$FR_WSlot_Sword");
-        CHECK(std::string_view(ClassLabelKey(WeaponClass::Bolts)) == "$FR_WSlot_Bolts");
+        CHECK(std::string_view(ClassLabelKey(WeaponClass::Sword)) == "$MFR_WSlot_Sword");
+        CHECK(std::string_view(ClassLabelKey(WeaponClass::Bolts)) == "$MFR_WSlot_Bolts");
         for (std::size_t i = 0; i < kWeaponClassCount; ++i) {
             for (std::size_t j = i + 1; j < kWeaponClassCount; ++j) {
                 CHECK(seen[i] != seen[j]);
@@ -219,9 +187,6 @@ int main() {
     }
 
     {  // Which biped slots a hand owns, for finding that hand's parent node.
-        // Main-hand weapons occupy the class slots 32 to 40; the off hand
-        // occupies the shield slot below 32. Quiver belongs to neither hand:
-        // it hangs on the back and is reached by naming it directly.
         CHECK(WeaponBipedSlotOwnedBy(32, WeaponHand::Right));
         CHECK(WeaponBipedSlotOwnedBy(40, WeaponHand::Right));
         CHECK(!WeaponBipedSlotOwnedBy(31, WeaponHand::Right));
@@ -251,11 +216,6 @@ int main() {
     }
 
     {  // Where to look for the node a weapon hangs on, and in what order.
-        // Main hand first for Both: a class held in both hands frames the
-        // primary. Field 2026-08-07 proved why the order and the domain both
-        // matter: an off-hand-first scan over "any slot below 32" matched
-        // ARMOUR slot 0, whose clone parents to the actor root, and every
-        // weapon row framed the whole character.
         CHECK(WeaponNodeSearchFor(WeaponHand::Both).tryClassSlot);
         CHECK(WeaponNodeSearchFor(WeaponHand::Both).tryOffHand);
 
@@ -266,9 +226,6 @@ int main() {
         CHECK(!WeaponNodeSearchFor(WeaponHand::Left).tryClassSlot);
         CHECK(WeaponNodeSearchFor(WeaponHand::Left).tryOffHand);
 
-        // The class slot is the main-hand placement, so it must never land in
-        // the off-hand domain the scan below 32 owns. Ammo is the exception
-        // the spec names: the quiver is neither hand.
         for (std::size_t i = 0; i < kWeaponClassCount; ++i) {
             const auto c    = static_cast<WeaponClass>(i);
             const auto slot = BipedSlotForClass(c);
@@ -279,13 +236,6 @@ int main() {
     }
 
     {  // WeaponPreview::ShouldShow - whether to hang a weapon the character
-       // does NOT carry on their sheath node, so an empty class previews.
-       //
-       // ⚠ THE OCCUPANCY GUARD IS THE ONE THAT MATTERS AND IT IS WHY THIS IS
-       // SAFE AT ALL. Refusing an occupied slot means we never fight real
-       // gear, never trip AttachWeaponPart's change-detect on the way in, and
-       // never have to remember a state to restore - the slot was empty, so
-       // putting it back means making it empty.
         namespace WP = OS::WeaponPreview;
         using D      = WP::Decline;
         const auto sword = BipedSlotForClass(WeaponClass::Sword);   // 33
@@ -294,18 +244,8 @@ int main() {
         // The case the feature exists for: a sword class with an empty hand.
         CHECK(WP::ShouldShow(true, true, sword, false, false) == D::kNone);
 
-        // ⚠ AMMO IS ALLOWED AND REACHES A DIFFERENT ENGINE FUNCTION. It
-        // returned kIsAmmo until the field asked for quivers and bolts; the
-        // decline was never a limit of the engine, only of what had been
-        // wired. Actor::AttachWeapon still rejects an AMMO form on its first
-        // instruction (kWeapon 0x29 vs kAmmo 0x2A), so the CALLER must route
-        // slot 41 to AttachAmmoPart - handing it to the weapon door is a
-        // silent no-op, which is exactly how "quivers do not appear" looked.
         CHECK(WP::ShouldShow(true, true, quiver, false, false) == D::kNone);
 
-        // ⚠ THE ACTOR REALLY CARRIES ONE: hands off, every time. This is the
-        // guard that keeps the "[not equipped]" tag honest - it is only ever
-        // shown when there is genuinely nothing there.
         CHECK(WP::ShouldShow(true, true, sword, true, false) == D::kSlotOccupied);
 
         // No actor, or no biped built yet, is not a preview.
@@ -313,9 +253,6 @@ int main() {
         // Nothing picked is not a preview either.
         CHECK(WP::ShouldShow(true, false, sword, false, false) == D::kNoStyle);
 
-        // ⚠ SLOT 0 IS A HEAD ARMOUR SLOT. BipedSlotForClass answers 0 for
-        // kTotal or a byte forced into the enum, and attaching there would put
-        // a weapon on the character's face. The range check is not paranoia.
         CHECK(WP::ShouldShow(true, true, 0u, false, false) == D::kBadClass);
         CHECK(WP::ShouldShow(true, true, BipedSlotForClass(WeaponClass::kTotal),
                              false, false) == D::kBadClass);
@@ -323,55 +260,24 @@ int main() {
         CHECK(WP::ShouldShow(true, true, 12u, false, false) == D::kBadClass);
         CHECK(WP::ShouldShow(true, true, 31u, false, false) == D::kBadClass);
         CHECK(WP::ShouldShow(true, true, 42u, false, false) == D::kBadClass);
-        // ⚠ AND 32, WHICH IsMainHandWeaponBipedSlot DOES ACCEPT. It is the
-        // BODY, in range only because the range starts there, and nothing
-        // stages a weapon in it. Using the looser predicate here would hang a
-        // sword off the torso.
         CHECK(WP::ShouldShow(true, true, 32u, false, false) == D::kBadClass);
 
-        // Idempotence: the editor calls this every frame with the same pick,
-        // so a weapon that is STILL ON THE BIPED is a no-op rather than a
-        // detach-and-re-attach loop that rebuilds a node every present.
         CHECK(WP::ShouldShow(true, true, sword, false, true) == D::kAlreadyShowing);
 
-        // ⚠⚠ AND THE FIELD BUG, PINNED. `a_stillUp` false with everything else
-        // unchanged MUST come back kNone so the caller re-attaches. This is
-        // the case a biped rebuild creates: the engine restages objects[] and
-        // takes our node, while the caller's own record still says "I attached
-        // that". Answering kAlreadyShowing here is what made a clicked weapon
-        // invisible until the player clicked away and back (2026-08-11).
         CHECK(WP::ShouldShow(true, true, sword, false, false) == D::kNone);
 
-        // ⚠ ORDER OF THE GUARDS IS ITSELF A DECISION. Occupancy is asked
-        // BEFORE "already showing", so a real weapon appearing under a live
-        // preview reports the occupancy and the caller stands down, rather
-        // than reporting kAlreadyShowing and leaving ours parented over theirs.
         CHECK(WP::ShouldShow(true, true, sword, true, true) == D::kSlotOccupied);
 
-        // The player equipping their own weapon under a live preview is the
-        // reported "when i equip my weapon again it's fine" case: occupancy
-        // wins, the caller tears its own preview down, and the real weapon is
-        // never touched.
         CHECK(WP::ShouldShow(true, true, sword, true, false) == D::kSlotOccupied);
 
-        {  // MayDisplaceWorn: the ONLY door through which this module touches
-           // gear the player actually owns (field 2026-08-11 evening, "make
-           // the preview replace an equipped weapon while browsing").
-           //
-           // ⚠ THE FORM COMPARISON AGAINST GetEquippedObject IS THE GUARD.
-           // "The slot holds a weapon" is not enough: a follower's spare is
-           // drawn from inventory by Immersive Equipment Displays onto the
-           // skeleton, and engine visual-only weapons exist the actor does not
-           // carry. Displacing either leaves us holding something we cannot
-           // put back, because the restore works by re-attaching a form the
-           // actor still has EQUIPPED.
+        {  // MayDisplaceWorn: the only door through which this module touches
             CHECK(WP::MayDisplaceWorn(true, true, sword));
 
             CHECK(!WP::MayDisplaceWorn(false, true, sword));   // not theirs
             CHECK(!WP::MayDisplaceWorn(true, false, sword));   // not a weapon
             CHECK(!WP::MayDisplaceWorn(false, false, sword));
 
-            // The quiver IS displaceable - it is a thing the player carries.
+            // The quiver is displaceable - it is a thing the player carries.
             CHECK(WP::MayDisplaceWorn(true, true, quiver));
             // Never the body, the head, or the off-hand domain.
             CHECK(!WP::MayDisplaceWorn(true, true, 32u));
@@ -387,11 +293,6 @@ int main() {
         }
 
         {  // The drawn reading that decides where the player's own weapon goes
-           // back. ⚠ THE ACTOR STATE ALONE IS NOT ENOUGH: the editor is a
-           // paused menu and the transition transiently reports SHEATHED while
-           // the 3D is still hand-parented, so the node is a second source of
-           // truth. Getting this backwards hands the weapon back on the hip
-           // while the game thinks it is drawn.
             CHECK(PreserveDrawnWeaponPlacement(true, "WeaponSword"));   // state wins
             CHECK(PreserveDrawnWeaponPlacement(false, "WEAPON"));       // node wins
             CHECK(PreserveDrawnWeaponPlacement(false, "SHIELD"));       // drawn bow
@@ -407,10 +308,6 @@ int main() {
             CHECK(!std::string_view(WP::Why(d)).empty());
         }
 
-        // Every real WEAPON class is previewable on an empty slot, and the two
-        // ammo classes are the only ones that are not. If a class were ever
-        // remapped outside 33..40 this catches it here rather than as a sword
-        // hanging off somebody's head.
         for (std::size_t i = 0; i < kWeaponClassCount; ++i) {
             const auto c    = static_cast<WeaponClass>(i);
             CHECK(WP::ShouldShow(true, true, BipedSlotForClass(c), false,

@@ -1,18 +1,6 @@
 #pragma once
 #include "PCH.h"
 
-// TESObjectREFR::InstantiateHitShader and InstantiateHitArt are DECLARED by
-// alandtse's CommonLibSSE-NG and no longer DEFINED: CharmedBaryon's 3.7.0
-// dropped the two bodies and kept the declarations, and the fork inherits
-// that, so a call compiles and then links against nothing (LNK2019 on the
-// 2026-09-14 migration; BardHero met the same two on 09-12). These are the
-// 3.6.0 bodies this mod shipped on, the same ids and the same argument order,
-// as free functions with the reference first. The ids sit in the self-check
-// table too, so a log from a runtime we do not have says whether they resolve.
-//
-// ⚠ NEVER DEREFERENCE WHAT THEY RETURN. Requip.cpp measured the shader call
-// coming back with 1 in rbx on 1.6.1170, truthy and not a pointer; the effect
-// still plays. Both call sites ignore the value.
 namespace OS::HitFx {
     inline constexpr REL::RelocationID kInstantiateHitShader{ 19446, 19872 };
     inline constexpr REL::RelocationID kInstantiateHitArt{ 22289, 22769 };

@@ -1,8 +1,8 @@
 #include "SkinApi.h"
 
-#include "MakeupApi.h"   // the tone the head holds, for the seam probe
+#include "MakeupApi.h"
 #include "NpcIdentity.h"
-#include "OverlayPlan.h"  // Rgb, the tone probe's type
+#include "OverlayPlan.h"
 #include "SkinPacks.h"
 #include "SkinPlan.h"
 #include "SkinRivals.h"  // kicked from the fit walk: the only place the paths exist
@@ -19,40 +19,22 @@
 #include <utility>
 #include <vector>
 
-// RaceMenu's public modder header uses opaque global Skyrim type declarations.
-// Kept in this one translation unit and bridged at the call boundary, exactly
-// as OverlayApi does; no RaceMenu type escapes through our header.
 #include "../extern/RaceMenu/IPluginInterface.h"
 
-// CreateFileW and GetFinalPathNameByHandleW, for naming the default skin: the
-// PCH does not supply the Win32 vocabulary here (TextureLoad.cpp learned the
-// same thing about SEH).
 #include <Windows.h>
 
 namespace OS::SkinApi {
-
     namespace {
-
         IOverrideInterface*  g_override{ nullptr };
         IActorUpdateManager* g_updates{ nullptr };
         Status               g_status{ Status::kNotRequested };
 
-        // Which pack each actor wears and what was written for it. Read by the
-        // attach observer on the game thread and by the page on the present
-        // thread, so it sits under a lock; nothing holds it across a call into
-        // skee or the engine.
         std::mutex                                                          g_lock;
         std::unordered_map<NpcKey, SkinPlan::ActorSkin, NpcKeyHash>         g_store;
 
-        // skee's own numbers, the same ones OverlayPlan pins for the overlay
-        // page: key 9 is a texture path and its index is the texture slot.
         constexpr std::uint16_t kKeyTexture = 9;
         constexpr std::uint8_t  kSlotCount  = 8;
-        // skee's `renderedTexture` for kShaderType_FaceGen: the tint composite
-        // the engine builds from the player's 34-slot list. MEASURED from
-        // skee64 ShaderUtilities.cpp GetTextureFromIndex, 2026-08-18.
         constexpr std::uint8_t kSlotFaceTintComposite = 6;
-
 
         [[nodiscard]] TESObjectREFR* AsRaceMenuRef(RE::Actor* a_actor) {
             return reinterpret_cast<TESObjectREFR*>(a_actor);
@@ -82,10 +64,6 @@ namespace OS::SkinApi {
             std::string m_value;
         };
 
-        // ---- form identity, the same guard HairColor::Describe carries -------
-        //
-        // ⚠ NEVER GetLocalFormID UNGUARDED: it dereferences GetFile(0) with no
-        // null check, and an armour created at run time has no file.
         struct FormRef {
             std::string   mod;
             std::uint32_t local{ 0 };
@@ -118,38 +96,6 @@ namespace OS::SkinApi {
             RE::BSLightingShaderMaterialBase* material{ nullptr };
         };
 
-        // Every textured geometry under a_object, and how many geometries there
-        // are that are NOT skee overlay clones. The count feeds
-        // SkinPlan::NodeKeys, which is why overlays are left out of it: skee
-        // clones them into this same tree at attach and their number moves.
-        //
-        // ⚠⚠ a_skinFamilyOnly IS THE WHOLE DIFFERENCE BETWEEN THE TWO CALLERS,
-        // AND A FIELD REPORT IS WHY IT EXISTS (2026-08-28: "when i wear armor
-        // like iron banded armor, the skin can be different for the body, if we
-        // had another skin selected ... when naked or using other amour it's
-        // fine"). A body-covering armour supplies the body itself, and nothing
-        // makes its author give that shape the skin shader. MEASURED on the
-        // winning mesh, !UBE\Armor\Iron\F\CuirassHeavy_1.nif in overwrite:
-        // five shapes, and the one called BaseShape carries
-        // Textures\!UBE\Body\femalebody_1_d.dds on shader type 0, Default.
-        // The naked body next to it is type 5, Skin_Tint. So a filter on the
-        // skin family was silently dropping the very shape the skin belongs on,
-        // and the character kept the mesh's baked body while her head and hands
-        // changed.
-        //
-        // ⚠⚠ WIDENING IS SAFE HERE BECAUSE THE PACK IS THE REAL GATE. Both
-        // painters ask SkinPlan::Match whether the pack has a file for the path
-        // a slot currently holds, so an iron plate reading CuirassPlate.dds
-        // matches nothing in a skin pack and is passed over. The shader test was
-        // a second gate on the same question and it was the one that was wrong.
-        //
-        // ⚠ THE MEASURING CALLER KEEPS THE OLD STRICTNESS, deliberately. The
-        // fit walk turns these shapes into "what this character's skin is made
-        // of", which the rival scan then matches mods against; letting armour
-        // texture names into that list would make a cuirass look like a skin.
-        // The cost is that a fit or rival reading taken while such an armour is
-        // worn still cannot see the body. That is a smaller wrong than the one
-        // being fixed and it is not the reported bug.
         void Walk(RE::NiAVObject* a_object, std::size_t& a_realCount,
                   std::vector<SkinShape>& a_out, bool a_skinFamilyOnly) {
             if (!a_object) {
@@ -183,20 +129,6 @@ namespace OS::SkinApi {
             }
         }
 
-        // ⚠⚠ WHICH SLOTS, NOT JUST HOW MANY. The apply line counted rows and
-        // never named them, so `2 moved` was equally consistent with a healthy
-        // diffuse-and-normal pair and with a diffuse written twice into the
-        // wrong pair of slots. FIELD 2026-08-26: "the normal map is not being
-        // swapped", a question the counts could not answer either way. The slot
-        // map is skee's own (ShaderUtilities.cpp GetTextureFromIndex, MEASURED
-        // 2026-08-18): 0 diffuse, 1 normal, 2 subsurface, 3 detail, 6 the
-        // rendered tint composite. So `0,1` is the healthy reading for a
-        // two-file pack and anything else is a real bug that a plausible count
-        // was hiding.
-        //
-        // ⚠ READ OFF THE STORE, which is the same list the reverse write walks,
-        // so this reports what would actually be put back rather than what the
-        // painter believed it did.
         template <class Rows>
         [[nodiscard]] std::string SlotList(const Rows& a_rows) {
             std::vector<std::uint8_t> slots;
@@ -221,12 +153,6 @@ namespace OS::SkinApi {
 
         // ---- the one painter --------------------------------------------------
 
-        // Add every override a_pack has for the skin shapes under a_object that
-        // skee does not already hold, and ask skee to apply what was added.
-        // Game thread. The store lock is NOT held on entry; this takes it for
-        // the bookkeeping and releases it before calling into skee.
-        //
-        // Returns the number of overrides added.
         std::size_t PaintAddon(RE::Actor* a_actor, const NpcKey& a_key,
                                const SkinPlan::Pack& a_pack, RE::TESObjectARMO* a_armor,
                                RE::TESObjectARMA* a_addon, RE::NiAVObject* a_object) {
@@ -238,7 +164,6 @@ namespace OS::SkinApi {
 
             std::size_t            realCount = 0;
             std::vector<SkinShape> shapes;
-            // Painting: every textured shape, because the pack decides. See Walk.
             Walk(a_object, realCount, shapes, false);
             if (shapes.empty()) {
                 return 0;
@@ -255,21 +180,19 @@ namespace OS::SkinApi {
                 const char* geomName = shape.geometry->name.c_str();
                 const auto  keys     = SkinPlan::NodeKeys(geomName ? geomName : "", realCount);
                 for (std::uint8_t slot = 0; slot < kSlotCount; ++slot) {
+                    if (!SkinPlan::IsSkinSlot(slot)) {
+                        continue;
+                    }
                     const char* current = shape.material->textureSet->GetTexturePath(
                         static_cast<RE::BSTextureSet::Texture>(slot));
                     if (!current || !*current) {
                         continue;
                     }
-                    const auto match = SkinPlan::Match(a_pack, current);
+                    const auto match = SkinPlan::OwedMatch(a_pack, current);
                     if (match.empty()) {
                         continue;
                     }
                     for (const auto& key : keys) {
-                        // ⚠ skee's STORE IS THE TRUTH ABOUT "ALREADY WRITTEN",
-                        // not this mod's memory. Its own OnAttach applied
-                        // whatever it holds before this observer ran, so an
-                        // override it holds is on the shape already, and one it
-                        // does not hold is missing whatever the record says.
                         if (g_override->HasArmorOverride(refr, female, armor, addon,
                                                          key.c_str(), kKeyTexture, slot)) {
                             continue;
@@ -292,44 +215,22 @@ namespace OS::SkinApi {
                 std::scoped_lock l(g_lock);
                 auto&            row = g_store[a_key];
                 for (auto& w : fresh) {
-                    // A row this mod already remembers keeps its original: the
-                    // path on the shape now may be a pack's, if skee's store
-                    // and ours disagree after a partial load.
                     if (!SkinPlan::FindKey(row.written, w)) {
                         row.written.push_back(std::move(w));
                     }
                 }
             }
 
-            // ⚠ DEFERRED, NEVER IMMEDIATE, from inside an attach. skee's
-            // immediate path loads the texture on the spot; the deferred one
-            // queues its own task per value, which is what its own OnAttach
-            // does with g_immediateArmor off.
             g_override->ApplyArmorOverrides(refr, armor, addon, AsRaceMenuObject(a_object), false);
             return added;
         }
 
-        // ---- the head ---------------------------------------------------------
-        //
-        // The face node is the middle-high process's faceNodeSkinned, the same
-        // pointer the eye pass in OutfitDye reads. Null when the actor is not
-        // loaded high enough or the head has not been built yet, and both are
-        // "nothing to paint".
         [[nodiscard]] RE::BSFaceGenNiNode* FaceNodeOf(RE::Actor* a_actor) {
             auto* const proc = a_actor ? a_actor->GetActorRuntimeData().currentProcess : nullptr;
             auto* const mid  = proc ? proc->middleHigh : nullptr;
             return mid ? mid->faceNodeSkinned : nullptr;
         }
 
-        // Every named, lit geometry under the face node with a texture set. No
-        // feature filter, because the pack's FILE NAMES are the filter: a hair
-        // or an eye whose slot reads femalehead_d.dds does not exist, and a
-        // face, a mouth or an overlay clone whose slot does is exactly what a
-        // replacer on disk would have changed. Overlay clones are IN on
-        // purpose: skee copies slots 1..8 from the face material into a face
-        // overlay at every install, so the pack's normal registered on the clone
-        // is what keeps the overlay carrying it after the next install
-        // (skee-override-keys-and-overlay-normals).
         void WalkHead(RE::NiAVObject* a_object, std::vector<SkinShape>& a_out) {
             if (!a_object) {
                 return;
@@ -355,22 +256,66 @@ namespace OS::SkinApi {
             }
         }
 
-        // Add every head override a_pack has for the actor's face node that skee
-        // does not hold yet, and PAINT every one it has, held or fresh.
-        //
-        // ⚠⚠ PAINTS WHAT IT ALREADY HOLDS, WHICH THE BODY'S PAINTER MUST NOT
-        // AND THIS ONE MUST. skee re-applies an armour override at every attach
-        // of the addon, so a held armour override is on the shape by the time
-        // the observer runs. A NODE override it re-applies at load and on
-        // demand and never after the engine rebuilds a head (MEASURED, skee64
-        // ActorUpdateManager::Flush and SKEEHooks.cpp: UpdateHeadState
-        // reinstalls face OVERLAYS and touches nothing else). So the face that
-        // comes out of a rebuild wears the NIF's own paths again with skee's
-        // store still saying ours are on it, and this runs on the far side of
-        // exactly those rebuilds (HeadBuildHook) to put them back.
-        //
-        // Game thread. Returns how many slots were painted; the fresh ones are
-        // recorded so Default can take them off.
+        [[nodiscard]] std::string TruePathOf(std::string_view a_path);
+
+        // The face's skin, not the eyes, brows, mouth or hairline beside it
+        [[nodiscard]] bool IsFaceSkin(const SkinShape& a_shape) {
+            const auto feature = a_shape.material->GetFeature();
+            return feature == RE::BSShaderMaterial::Feature::kFaceGen ||
+                   feature == RE::BSShaderMaterial::Feature::kFaceGenRGBTint;
+        }
+
+        // A face slot still showing one of our files that the current pack doesn't own and no row names: an older
+        // pack's leftover. A slot with a row is the row's to put back, as the live slot lags a frame behind it
+        std::size_t RepairHead(RE::Actor* a_actor, const SkinPlan::Pack* a_pack,
+                               const std::vector<SkinPlan::HeadWritten>& a_rows) {
+            std::vector<SkinShape> shapes;
+            WalkHead(FaceNodeOf(a_actor), shapes);
+            auto* const refr     = AsRaceMenuRef(a_actor);
+            const bool  female   = IsFemaleActor(a_actor);
+            std::size_t repaired = 0;
+            for (const auto& shape : shapes) {
+                const std::string        name = shape.geometry->name.c_str();
+                std::vector<std::string> ownFiles;
+                for (std::uint8_t slot = 0; slot < kSlotCount; ++slot) {
+                    const char* path = shape.material->textureSet->GetTexturePath(
+                        static_cast<RE::BSTextureSet::Texture>(slot));
+                    if (path && *path && !SkinPlan::IsOwnFile(path)) {
+                        ownFiles.emplace_back(path);
+                    }
+                }
+                for (std::uint8_t slot = 0; slot < kSlotCount; ++slot) {
+                    const char* current = shape.material->textureSet->GetTexturePath(
+                        static_cast<RE::BSTextureSet::Texture>(slot));
+                    // By what the pack carries, as a slot just painted still shows the old pack for a frame
+                    if (!current || !SkinPlan::IsLeftover(a_pack, slot, IsFaceSkin(shape), current) ||
+                        std::any_of(a_rows.begin(), a_rows.end(), [&](const SkinPlan::HeadWritten& a_row) {
+                            return a_row.slot == slot && a_row.node == name;
+                        })) {
+                        continue;
+                    }
+                    auto restore = TruePathOf(current);
+                    if (!restore.empty() && !SkinPlan::SitsBeside(restore, ownFiles)) {
+                        restore.clear();
+                    }
+                    if (restore.empty()) {
+                        spdlog::warn("SkinApi: '{}' slot {} keeps '{}', as its own game file can't be told",
+                                     name, slot, current);
+                        continue;
+                    }
+                    g_override->RemoveNodeOverride(refr, female, name.c_str(), kKeyTexture, slot);
+                    SetString value{ restore };
+                    g_override->SetNodeProperty(refr, false, name.c_str(), kKeyTexture, slot, value, false);
+                    ++repaired;
+                }
+            }
+            if (repaired != 0) {
+                spdlog::info("SkinApi: '{}' face: {} slot(s) given back their game file",
+                             a_actor->GetName() ? a_actor->GetName() : "(unnamed)", repaired);
+            }
+            return repaired;
+        }
+
         std::size_t PaintHead(RE::Actor* a_actor, const NpcKey& a_key,
                               const SkinPlan::Pack& a_pack, std::size_t* a_added) {
             auto* const face = FaceNodeOf(a_actor);
@@ -390,8 +335,14 @@ namespace OS::SkinApi {
             std::vector<SkinPlan::HeadWritten> fresh;
             std::string                        unmatchedDiffuse;
             for (const auto& shape : shapes) {
+                if (!IsFaceSkin(shape)) {
+                    continue;
+                }
                 const std::string name = shape.geometry->name.c_str();
                 for (std::uint8_t slot = 0; slot < kSlotCount; ++slot) {
+                    if (!SkinPlan::IsSkinSlot(slot)) {
+                        continue;
+                    }
                     const char* current = shape.material->textureSet->GetTexturePath(
                         static_cast<RE::BSTextureSet::Texture>(slot));
                     if (!current || !*current) {
@@ -399,12 +350,6 @@ namespace OS::SkinApi {
                     }
                     const auto match = SkinPlan::Match(a_pack, current);
                     if (match.empty()) {
-                        // ⚠⚠ SLOT 0 ONLY, AND SAID OUT LOUD. A neck seam is the
-                        // body taking a pack the face did not, and the counts
-                        // cannot tell "this pack has no head file" from "it has
-                        // one and the face reads a name nothing could match". A
-                        // face baked by facegen or exported by a preset carries
-                        // a name of its own, and no replacer is called that.
                         if (slot == 0 && unmatchedDiffuse.size() < 300) {
                             if (!unmatchedDiffuse.empty()) {
                                 unmatchedDiffuse += "; ";
@@ -416,27 +361,11 @@ namespace OS::SkinApi {
                     if (!g_override->HasNodeOverride(refr, female, name.c_str(), kKeyTexture,
                                                      slot)) {
                         ++added;
-                        // The path the slot shows at the moment it is first
-                        // written IS the original, exactly as the body's rows
-                        // are recorded.
-                        fresh.push_back(SkinPlan::HeadWritten{ name, slot, std::string{ current } });
+                        fresh.push_back(SkinPlan::HeadWritten{ name, slot, TruePathOf(current) });
                     }
-                    // ⚠⚠ THE STORED OVERRIDE IS REFRESHED ON EVERY WRITE, not
-                    // only the first. Field 2026-09-02 00:53: it was written
-                    // once, so skee's store kept the FIRST pack forever, and
-                    // its delayed re-bind a second after any tint write put
-                    // Sayble 4K back over a head the user had just painted
-                    // Siren. A hold must be refreshed by every writer of what
-                    // it holds; the guard above now only decides whether the
-                    // ORIGINAL is worth recording.
                     SetString value{ match };
                     g_override->AddNodeOverride(refr, female, name.c_str(), kKeyTexture,
                                                 slot, value);
-                    // ⚠ DEFERRED: skee queues one task per value, the same
-                    // path its own load-time apply takes. Painting a value that
-                    // is already on the shape reloads a texture the engine's
-                    // cache already holds, which is the cost of not knowing
-                    // whether a rebuild just happened.
                     SetString paint{ match };
                     g_override->SetNodeProperty(refr, false, name.c_str(), kKeyTexture, slot,
                                                 paint, false);
@@ -453,10 +382,8 @@ namespace OS::SkinApi {
                 }
             }
             if (!unmatchedDiffuse.empty()) {
-                spdlog::info("SkinApi: pack '{}' carries no file named for {} face diffuse "
-                             "slot(s), which keep what they had: {}. A pack matches on FILE NAME, "
-                             "so a face whose diffuse is a facegen bake or a preset's export can "
-                             "never be matched by one and the body will change without it.",
+                spdlog::info(
+                    "SkinApi: pack '{}' has no file named for {} face diffuse slot(s), which keep what they had: {}",
                              a_pack.id, std::count(unmatchedDiffuse.begin(),
                                                    unmatchedDiffuse.end(), ';') + 1,
                              unmatchedDiffuse);
@@ -467,32 +394,6 @@ namespace OS::SkinApi {
             return painted;
         }
 
-        // ---- bare skin --------------------------------------------------------
-        //
-        // ⚠⚠ THE BODY HALF ONLY EVER REACHED WORN ARMOUR, AND A NAKED
-        // CHARACTER HAS NONE. Field 2026-08-27: "when changing the skin now
-        // only the head changes". Every apply that round read `0 moved, 0
-        // removed, 0 added` on the body with `head 2 painted`, and the
-        // dismember sweep beside it read `worn 0x0 drawn 0x0`. Nothing was
-        // equipped, so PaintAddon had nothing to hang an override on, while
-        // PaintHead walks the face geometry directly and went on working.
-        //
-        // The face solved this problem first and this is its answer moved one
-        // limb down: bare skin belongs to no addon, so it goes through skee's
-        // NODE channel, keyed by (actor, sex, geometry name), and carries the
-        // head's row shape.
-        //
-        // ⚠⚠ A WORN CLONE IS SKIPPED WHOLE, SUBTREE AND ALL. A body that IS
-        // worn is PaintAddon's through the ARMOUR channel, and two painters of
-        // one appearance always drift. Stopping at the top of a biped part
-        // clone rather than testing each geometry under it is what stops a
-        // multi-shape garment being half-claimed by each channel. The face node
-        // is skipped for the same reason: PaintHead owns it.
-        //
-        // ⚠ THE FEATURE FILTER IS THE BODY'S, NOT THE HEAD'S. A body is skin
-        // tint (kFaceGenRGBTint) and a head is facegen; asking for the wrong
-        // family here is a silent zero rather than an error, which is the whole
-        // reason this walk mirrors Walk() and not WalkHead().
         void WalkBare(RE::NiAVObject*                                  a_object,
                       const std::unordered_set<const RE::NiAVObject*>& a_skip,
                       std::vector<SkinShape>&                          a_out) {
@@ -501,10 +402,6 @@ namespace OS::SkinApi {
             }
             if (auto* const geom = a_object->AsGeometry()) {
                 const char* name = geom->name.c_str();
-                // An overlay clone wears whatever skee copied onto it and is
-                // not this character's skin; the head's walk takes them on
-                // purpose and this one must not, or a pack would write the body
-                // diffuse into a body overlay layer.
                 if (!name || !*name || SkinPlan::IsOverlayNode(name)) {
                     return;
                 }
@@ -548,12 +445,6 @@ namespace OS::SkinApi {
                 skip.insert(face);
             }
 
-            // ⚠ BOTH ROOTS, AND THE NAME IS WHAT DEDUPES THEM. Get3D's person
-            // argument does not mean for the player what it means for anyone
-            // else, so both are walked rather than reasoned about; a node
-            // override is keyed by NAME, so first person and third person
-            // sharing a geometry name is one write either way and writing it
-            // twice would only reload a texture the cache already holds.
             std::vector<SkinShape>          shapes;
             std::unordered_set<std::string> seenNames;
             for (int person = 0; person < 2; ++person) {
@@ -581,6 +472,9 @@ namespace OS::SkinApi {
             for (const auto& shape : shapes) {
                 const std::string name = shape.geometry->name.c_str();
                 for (std::uint8_t slot = 0; slot < kSlotCount; ++slot) {
+                    if (!SkinPlan::IsSkinSlot(slot)) {
+                        continue;
+                    }
                     const char* current = shape.material->textureSet->GetTexturePath(
                         static_cast<RE::BSTextureSet::Texture>(slot));
                     if (!current || !*current) {
@@ -593,14 +487,8 @@ namespace OS::SkinApi {
                     if (!g_override->HasNodeOverride(refr, female, name.c_str(), kKeyTexture,
                                                      slot)) {
                         ++added;
-                        // The path the slot shows the first time it is written
-                        // IS the original, exactly as the armour and head rows
-                        // record it.
-                        fresh.push_back(SkinPlan::HeadWritten{ name, slot, std::string{ current } });
+                        fresh.push_back(SkinPlan::HeadWritten{ name, slot, TruePathOf(current) });
                     }
-                    // Refreshed on every write, for PaintHead's 00:53 reason:
-                    // a store that keeps the first pack hands it back at the
-                    // next re-bind.
                     SetString value{ match };
                     g_override->AddNodeOverride(refr, female, name.c_str(), kKeyTexture,
                                                 slot, value);
@@ -665,13 +553,6 @@ namespace OS::SkinApi {
                         return;
                     }
                 }
-                // ⚠⚠ A HELD ROW IS A CLEAR THAT COULD NOT LAND. No pack and
-                // rows still standing means a clearing apply ran while this
-                // addon was detached: the override came off, but the original
-                // could not be written back onto a shape that was not there.
-                // The addon is here now, so pay it back and let the row go.
-                // Without this the clone comes back carrying the file the pack
-                // put on it and nothing ever takes it off again.
                 if (packId.empty()) {
                     const auto armorRef = Describe(reinterpret_cast<RE::TESObjectARMO*>(a_armor));
                     const auto addonRef = Describe(reinterpret_cast<RE::TESObjectARMA*>(a_addon));
@@ -712,9 +593,9 @@ namespace OS::SkinApi {
                         g_override->SetArmorProperty(refr, true, armor, addon, w.node.c_str(),
                                                      kKeyTexture, w.slot, original, false);
                     }
-                    spdlog::info("SkinApi: '{}' attach of {:08X}/{:08X}: {} slot(s) put back to "
-                                 "the file they had before a skin was cleared while this piece "
-                                 "was off.",
+                    spdlog::debug(
+                        "SkinApi: '{}' attach of {:08X}/{:08X}: {} slot(s) restored to their file from before a skin "
+                        "was cleared",
                                  actor->GetName() ? actor->GetName() : "(unnamed)",
                                  reinterpret_cast<RE::TESObjectARMO*>(a_armor)->GetFormID(),
                                  reinterpret_cast<RE::TESObjectARMA*>(a_addon)->GetFormID(),
@@ -724,7 +605,7 @@ namespace OS::SkinApi {
                 const auto  snap = SkinPacks::Get();
                 const auto* pack = SkinPacks::Find(*snap, packId);
                 if (!pack) {
-                    return;  // this rig has no such pack; the page says so
+                    return;
                 }
                 const auto added = PaintAddon(actor, *key,
                                               *pack, reinterpret_cast<RE::TESObjectARMO*>(a_armor),
@@ -751,9 +632,6 @@ namespace OS::SkinApi {
             return (static_cast<std::uint64_t>(a_armor->GetFormID()) << 32) | a_addon->GetFormID();
         }
 
-        // Every (armour, addon) pair attached right now, one key each. Both
-        // persons, because an armour override is not first-person scoped and a
-        // row written from either rig describes the same slot.
         [[nodiscard]] std::unordered_set<std::uint64_t> WornPairs(RE::Actor* a_actor) {
             std::unordered_set<std::uint64_t> worn;
             for (int person = 0; person < 2; ++person) {
@@ -773,10 +651,6 @@ namespace OS::SkinApi {
             return worn;
         }
 
-        // Every skin-shape geometry name on the actor right now, the face and
-        // the bare body alike. A node override is keyed by NAME, so this is the
-        // question WornPairs asks of an armour row put to a node row: is the
-        // thing this row describes here to be written on.
         [[nodiscard]] std::unordered_set<std::string> LiveNodeNames(RE::Actor* a_actor) {
             std::unordered_set<std::string> names;
             const auto take = [&](const std::vector<SkinShape>& a_shapes) {
@@ -814,24 +688,6 @@ namespace OS::SkinApi {
         // ---- Apply's game-thread body ------------------------------------------
 
         void ApplyOnGameThread(RE::Actor* a_actor, const std::string& a_packId) {
-            // ⚠ PROBE (field 2026-08-28): "when using UBE Natsuko v3 - CS
-            // Advanced Skin [LM] i noticed i get a seam between the head and
-            // body". The head diffuse DOES follow the pack, measured in the
-            // 09:35 log, so the swap itself is working. What differs across the
-            // neck is the TONE, and head and body take theirs from two different
-            // fields with two different writers: MakeupApi holds a tone for the
-            // head and re-bakes the face tint with it, while the body reads
-            // TESNPC::bodyTintColor, which that path says in as many words it
-            // never touches. If those two disagree at the moment a skin lands,
-            // that is the seam and nothing further needs reading.
-            //
-            // ⚠ THE LOG ALREADY CARRIES THE OTHER HALF. AppearanceWatch prints
-            // the head's bound diffuse and its tint texture around the same
-            // moment, so this deliberately does not repeat them; put the two
-            // lines side by side.
-            //
-            // ⚠ ONE LINE PER APPLY, not per frame: an apply is something a
-            // player does by hand. Delete with the fix.
             {
                 OverlayPlan::Rgb held{};
                 float            strength = 0.0f;
@@ -853,20 +709,12 @@ namespace OS::SkinApi {
                              a_actor->GetName() ? a_actor->GetName() : "(unnamed)");
                 return;
             }
-            // ⚠⚠ EnsureScanned, NOT Get. A named pack that the snapshot does
-            // not hold has two possible meanings and they want opposite
-            // answers: the pack is genuinely not installed, or nothing has
-            // walked the folder yet this session. Get() cannot tell them apart
-            // and used to report the first, so the very first look-import of a
-            // session lost the skin it named while the log said the pack was
-            // missing (field 2026-08-27). Only an EMPTY id skips this: clearing
-            // the skin needs no pack list at all.
             const auto  snap = a_packId.empty() ? SkinPacks::Get() : SkinPacks::EnsureScanned();
             const auto* pack = a_packId.empty() ? nullptr : SkinPacks::Find(*snap, a_packId);
             if (!a_packId.empty() && !pack) {
-                spdlog::warn("SkinApi: pack '{}' is not on this rig; skin not changed. The scan "
-                             "saw {} pack(s) from {} file(s), so this is a missing pack rather "
-                             "than an unread folder.",
+                spdlog::warn(
+                    "SkinApi: pack '{}' isn't installed, so the skin is unchanged ({} pack(s) from {} file(s) "
+                    "scanned)",
                              a_packId, snap->packs.size(), snap->filesSeen);
                 return;
             }
@@ -874,9 +722,6 @@ namespace OS::SkinApi {
             auto* const refr   = AsRaceMenuRef(a_actor);
             const bool  female = IsFemaleActor(a_actor);
 
-            // 1. Every override already written: move it to the new pack's
-            //    file of the same name, or take it off and put the original
-            //    back.
             std::vector<SkinPlan::Written> rows;
             std::string                    was;
             {
@@ -886,9 +731,6 @@ namespace OS::SkinApi {
                 row.pack             = a_packId;
                 rows                 = row.written;
             }
-            // ⚠⚠ WHAT IS ATTACHED RIGHT NOW, MEASURED BEFORE THE LOOP RUNS. A
-            // row whose addon is away has to survive the clear; see
-            // SkinPlan::FateOf for what happened when it did not.
             const auto worn = WornPairs(a_actor);
             std::size_t moved = 0, removed = 0, held = 0, unresolved = 0;
             std::vector<SkinPlan::Written> kept;
@@ -896,16 +738,13 @@ namespace OS::SkinApi {
                 auto* const armorForm = Resolve<RE::TESObjectARMO>(w.armorMod, w.armorLocal);
                 auto* const addonForm = Resolve<RE::TESObjectARMA>(w.addonMod, w.addonLocal);
                 if (!armorForm || !addonForm) {
-                    // The armour left the load order. There is nothing to
-                    // remove from and nothing to paint; drop the row so it
-                    // stops being carried.
                     ++unresolved;
                     continue;
                 }
                 auto* const armor = AsRaceMenuArmor(armorForm);
                 auto* const addon = AsRaceMenuAddon(addonForm);
-                const auto  fate =
-                    SkinPlan::FateOf(pack, w, worn.contains(PairKey(armorForm, addonForm)));
+                const auto  fate = SkinPlan::FateOf(SkinPlan::IsSkinSlot(w.slot) ? pack : nullptr, w,
+                                                    worn.contains(PairKey(armorForm, addonForm)));
                 if (fate == SkinPlan::RowFate::Move) {
                     SetString value{ SkinPlan::Match(*pack, w.original) };
                     g_override->AddArmorOverride(refr, female, armor, addon, w.node.c_str(),
@@ -917,22 +756,11 @@ namespace OS::SkinApi {
                 g_override->RemoveArmorOverride(refr, female, armor, addon, w.node.c_str(),
                                                 kKeyTexture, w.slot);
                 if (fate == SkinPlan::RowFate::Hold) {
-                    // The addon is off the actor, so there is no shape to write
-                    // the original onto and no honest way to say the row is
-                    // finished with. The observer pays it back at the next
-                    // attach; until then the row is the only thing that knows
-                    // what this slot read before we touched it.
                     kept.push_back(w);
                     ++held;
                     continue;
                 }
                 ++removed;
-                // ⚠ REMOVING A STORED VALUE REPAINTS NOTHING, the same trap
-                // OverlayApi::Clear names, so the original goes straight onto
-                // the shape if the addon is worn. Both persons, because an
-                // armour override is not first-person scoped and the write is.
-                // A no-op when the addon is not attached, which is the right
-                // answer: the next attach loads the file the NIF names.
                 if (!w.original.empty()) {
                     SetString original{ w.original };
                     g_override->SetArmorProperty(refr, false, armor, addon, w.node.c_str(),
@@ -941,30 +769,14 @@ namespace OS::SkinApi {
                                                  kKeyTexture, w.slot, original, false);
                 }
             }
-            // 1b. The head rows, the same three ways: to the new pack's file of
-            //     the same name, or off with the original written straight
-            //     back onto the face. A node override is not first-person
-            //     scoped and neither is the head, so one write.
-            // ⚠ ONE MOVER FOR BOTH NODE LISTS. The face and the bare body are
-            // the same three fields on the same channel and differ only in
-            // which list they live on, so a second copy of this loop would be
-            // two chances for them to drift about what a pack change means.
-            // The counts stay apart because the log has to say which is which.
-            // ⚠⚠ AND THE SAME HOLD THE ARMOUR ROWS GOT, because the head had
-            // the identical wipe and only the body was fixed. Field 2026-08-27
-            // r85, one line after the body half started working:
-            // `head 0 moved, 9 removed ... over 0 worn addon(s)`, and every
-            // apply after it read `head slots none`. A race switch rebuilds the
-            // face, so the named geometry is gone for a moment and the clear
-            // dropped nine rows onto nothing.
             const auto liveNames = LiveNodeNames(a_actor);
             const auto moveNodeRows = [&](std::vector<SkinPlan::HeadWritten> a_rows,
                                           std::size_t& a_moved, std::size_t& a_removed,
                                           std::size_t& a_held) {
                 std::vector<SkinPlan::HeadWritten> kept_;
                 for (const auto& h : a_rows) {
-                    const auto fate =
-                        SkinPlan::FateOf(pack, h.original, liveNames.contains(h.node));
+                    const auto fate = SkinPlan::FateOf(SkinPlan::IsSkinSlot(h.slot) ? pack : nullptr,
+                                                       h.original, liveNames.contains(h.node));
                     if (fate == SkinPlan::RowFate::Move) {
                         SetString value{ SkinPlan::Match(*pack, h.original) };
                         g_override->AddNodeOverride(refr, female, h.node.c_str(), kKeyTexture,
@@ -979,17 +791,13 @@ namespace OS::SkinApi {
                     g_override->RemoveNodeOverride(refr, female, h.node.c_str(), kKeyTexture,
                                                    h.slot);
                     if (fate == SkinPlan::RowFate::Hold) {
-                        // The geometry is not on the actor, so the original has
-                        // nothing to be written onto and the row is all that
-                        // knows it. PaintHead cannot re-derive it either: it
-                        // reads the live shape, and there is no live shape.
                         kept_.push_back(h);
                         ++a_held;
                         continue;
                     }
                     ++a_removed;
-                    if (!h.original.empty()) {
-                        SetString original{ h.original };
+                    if (const auto restore = TruePathOf(h.original); !restore.empty()) {
+                        SetString original{ restore };
                         g_override->SetNodeProperty(refr, false, h.node.c_str(), kKeyTexture,
                                                     h.slot, original, false);
                     }
@@ -1005,6 +813,8 @@ namespace OS::SkinApi {
             }
             std::size_t headMoved = 0, headRemoved = 0, headHeld = 0;
             std::size_t bareMoved = 0, bareRemoved = 0, bareHeld = 0;
+            std::vector<SkinPlan::HeadWritten> knownRows = headRows;
+            knownRows.insert(knownRows.end(), bareRows.begin(), bareRows.end());
             auto headKept = moveNodeRows(std::move(headRows), headMoved, headRemoved, headHeld);
             auto bareKept = moveNodeRows(std::move(bareRows), bareMoved, bareRemoved, bareHeld);
             {
@@ -1020,26 +830,6 @@ namespace OS::SkinApi {
                 g_override->SetArmorProperties(refr, false);
             }
 
-            // 2. Whatever the new pack has that nothing was written for yet, on
-            //    every worn addon. The same painter the observer runs, so a
-            //    pack chosen while dressed and a pack met at an attach agree.
-            // ⚠⚠ THE BODY HALF ONLY EVER REACHES ARMOUR ADDONS, AND A FIELD
-            // ROUND READ THAT AS THE PACK BEING BROKEN. 2026-08-27: "when
-            // changing the skin now only the head changes". Every apply in that
-            // round said `0 moved, 0 removed, 0 added ... head 2 painted`, and
-            // the dismember sweep beside it said `worn 0x0 drawn 0x0`. Nothing
-            // was equipped, so this walk had no armour to paint and the head
-            // half, which walks the face geometry directly, went on working.
-            //
-            // ⚠ The store made it look intermittent rather than constant. Rows
-            // written at an earlier attach MOVE to each new pack, so a
-            // character who had once been dressed kept changing skin until
-            // something emptied the store, and then stopped. What emptied it
-            // was replace-on-apply's own `SkinApi::Apply(player, "")`.
-            //
-            // So the counts alone could not tell "nothing to paint" from
-            // "painting failed", which is why the candidate count is measured
-            // and said out loud rather than inferred from `added`.
             std::size_t added = 0, bodyCandidates = 0;
             if (pack) {
                 std::unordered_set<std::uintptr_t> seen;
@@ -1057,8 +847,6 @@ namespace OS::SkinApi {
                             continue;
                         }
                         ++bodyCandidates;
-                        // One armour addon covering two slots gives both bits
-                        // the same clone; paint it once.
                         if (!seen.insert(reinterpret_cast<std::uintptr_t>(object)).second) {
                             continue;
                         }
@@ -1066,23 +854,15 @@ namespace OS::SkinApi {
                     }
                 }
             }
-            // 2b. And the head: what the pack has for the face that nothing
-            //     was written for yet, plus a repaint of what was (see
-            //     PaintHead for why the head paints what it holds).
             std::size_t headAdded = 0, headPainted = 0;
             if (pack) {
                 headPainted = PaintHead(a_actor, *key, *pack, &headAdded);
             }
-            // 2c. And the skin nobody is wearing: the body, hands and feet on a
-            //     character with no armour over them, which the addon walk in
-            //     step 2 cannot reach at all.
             std::size_t bareAdded = 0, barePainted = 0, bareShapes = 0;
             if (pack) {
                 barePainted = PaintBareSkin(a_actor, *key, *pack, &bareAdded, &bareShapes);
             }
 
-            // The slots the store ends up holding, so the counts above can be read
-            // as a swap of specific textures rather than as a number of rows.
             std::string bodySlots, headSlots;
             {
                 std::scoped_lock l(g_lock);
@@ -1090,11 +870,6 @@ namespace OS::SkinApi {
                 bodySlots            = SlotList(row.written);
                 headSlots            = SlotList(row.head);
             }
-            // ⚠ THE CANDIDATE COUNT IS ON THE LINE, not only in the sentence
-            // below, or the two ways the body can come back empty look
-            // identical. Zero candidates is "nothing is worn"; candidates with
-            // nothing added is "the pack has no file of that name", and the
-            // counts alone said the same thing for both.
             spdlog::info("SkinApi: '{}' skin '{}' -> '{}': {} moved, {} removed, {} held for a "
                          "detached addon, {} added over {} worn addon(s), {} unresolvable row(s) "
                          "dropped; head {} moved, {} removed, {} held for absent geometry, "
@@ -1107,30 +882,30 @@ namespace OS::SkinApi {
                          headAdded, headPainted, bodySlots, headSlots);
             if (pack && (bareMoved || bareRemoved || bareHeld || bareAdded || barePainted ||
                          bareShapes)) {
-                spdlog::info("SkinApi: bare skin, worn by no addon: {} moved, {} removed, "
-                             "{} held for absent geometry, {} added, {} painted over {} shape(s).",
+                spdlog::debug(
+                    "SkinApi: bare skin: {} moved, {} removed, {} held for absent geometry, {} added, {} painted over "
+                    "{} shape(s)",
                              bareMoved, bareRemoved, bareHeld, bareAdded, barePainted, bareShapes);
             }
-            // ⚠ SAID OUT LOUD, because the counts above cannot say it. A pack
-            // that changes nothing at all is what the player sees, and the two
-            // halves failing for two different reasons reads as one symptom.
             if (pack && bodyCandidates == 0 && moved == 0 && barePainted == 0 && bareMoved == 0) {
-                spdlog::info(
-                    "SkinApi: the body kept the skin it had. Nothing is worn for "
-                    "the addon half to paint, and the bare walk found {} skin-tint "
-                    "shape(s) outside the worn clones and the face.",
+                spdlog::debug(
+                    "SkinApi: the body kept its skin; nothing worn to paint, {} skin-tint shape(s) outside the worn "
+                    "clones and face",
                     bareShapes);
             }
+            {
+                std::scoped_lock l(g_lock);
+                const auto&      row = g_store[*key];
+                knownRows.insert(knownRows.end(), row.head.begin(), row.head.end());
+                knownRows.insert(knownRows.end(), row.bare.begin(), row.bare.end());
+            }
+            RepairHead(a_actor, pack, knownRows);
         }
 
         // ---- what fits, and what the default is called ------------------------
 
         std::unordered_map<NpcKey, FitInfo, NpcKeyHash> g_fit;  // under g_lock
 
-        // The path a slot spells, as something CreateFile can open from the
-        // game's working directory. Texture sets carry three spellings on this
-        // rig alone: "data\TEXTURES\...", "textures\..." and a bare
-        // "!UBE\...", and the engine takes all three.
         [[nodiscard]] std::string ToOpenable(std::string_view a_slotPath) {
             const auto low = SkinPlan::Lower(a_slotPath);
             if (low.rfind("data\\", 0) == 0) {
@@ -1142,22 +917,12 @@ namespace OS::SkinApi {
             return "data\\textures\\" + std::string{ a_slotPath };
         }
 
-        // Where the engine's own file open lands for this path. Under Mod
-        // Organizer usvfs redirects the open to the real file, and the handle's
-        // final path is that file's; without a VFS it is the same path back.
-        // Empty when the file cannot be opened at all.
         [[nodiscard]] std::string ResolveRealPath(const std::string& a_openable,
                                                   bool a_directory) {
-            // UTF-8 in, wide out, through the one converter this build already
-            // links: a path.
             const std::filesystem::path wide{
                 std::u8string_view{ reinterpret_cast<const char8_t*>(a_openable.data()),
                                     a_openable.size() }
             };
-            // ⚠ A DIRECTORY CANNOT BE OPENED WITHOUT BACKUP SEMANTICS.
-            // CreateFileW refuses one outright otherwise, and the skins folder
-            // has to be resolved this way to learn which mod really supplies
-            // it rather than assuming the name.
             HANDLE h = ::CreateFileW(wide.c_str(), GENERIC_READ,
                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                      nullptr, OPEN_EXISTING,
@@ -1182,6 +947,18 @@ namespace OS::SkinApi {
             return std::string{ reinterpret_cast<const char*>(u8.data()), u8.size() };
         }
 
+        // The game's own file behind a path: itself, or for one of our files the file it mirrors, when that exists
+        [[nodiscard]] std::string TruePathOf(std::string_view a_path) {
+            if (!SkinPlan::IsOwnFile(a_path)) {
+                return std::string{ a_path };
+            }
+            const auto mirrored = SkinPlan::MirroredOriginal(a_path);
+            if (mirrored.empty() || ResolveRealPath(ToOpenable(mirrored), false).empty()) {
+                return {};
+            }
+            return mirrored;
+        }
+
         void MeasureFitOnGameThread(RE::Actor* a_actor) {
             const auto key = NpcKeyFor(a_actor->GetActorBase());
             if (!key) {
@@ -1190,16 +967,14 @@ namespace OS::SkinApi {
             FitInfo info;
             info.measured = true;
             std::unordered_set<std::string> seen;
-            // ⚠ A SECOND SET, KEYED ON THE WHOLE PATH, because `seen` is keyed
-            // on the LEAF NAME and two skin textures routinely share one:
-            // female\femalebody_1.dds and male\femalebody_1.dds are the
-            // ordinary case. Deduping the rival scan's paths by leaf would
-            // throw away one of every such pair and hide half a skin.
             std::unordered_set<std::string> seenPaths;
             std::string                     bodyDiffuse;
             const auto take = [&](const std::vector<SkinShape>& a_shapes, bool a_body) {
                 for (const auto& shape : a_shapes) {
                     for (std::uint8_t slot = 0; slot < kSlotCount; ++slot) {
+                        if (!SkinPlan::IsSkinSlot(slot)) {
+                            continue;
+                        }
                         const char* path = shape.material->textureSet->GetTexturePath(
                             static_cast<RE::BSTextureSet::Texture>(slot));
                         if (!path || !*path) {
@@ -1218,8 +993,6 @@ namespace OS::SkinApi {
                     }
                 }
             };
-            // The worn skin addons: every FaceGenRGBTint shape, body first so
-            // the body's own diffuse is the one that names the default.
             if (auto* const biped = a_actor->GetBiped1(false).get()) {
                 // Biped index 2 is the body slot (32); the rest in order.
                 for (const std::uint32_t bit : { 2u, 3u, 7u, 0u, 1u, 4u, 5u, 6u, 8u, 9u,
@@ -1232,7 +1005,6 @@ namespace OS::SkinApi {
                     }
                     std::size_t            realCount = 0;
                     std::vector<SkinShape> shapes;
-                    // Measuring: the skin family only. See Walk.
                     Walk(object, realCount, shapes, true);
                     take(shapes, bit == 2u);
                 }
@@ -1240,61 +1012,22 @@ namespace OS::SkinApi {
             if (auto* const face = FaceNodeOf(a_actor)) {
                 std::vector<SkinShape> shapes;
                 WalkHead(face, shapes);
+                // The face's skin alone: brows and eyes share names across bodies
+                std::erase_if(shapes, [](const SkinShape& a_shape) { return !IsFaceSkin(a_shape); });
                 take(shapes, false);
             }
 
-            // The default's name: from the body's diffuse as the game gives it,
-            // which is the recorded original while a pack is worn.
-            //
-            // ⚠⚠ THE LIVE SLOT IS ONLY A FALLBACK, AND IT CAN BE OUR OWN FILE.
-            // The store's recorded original is the honest answer, but the store
-            // is keyed on the pack being worn, and a clearing apply that runs
-            // while nothing is equipped drops the rows without restoring the
-            // slots they described (field 2026-08-27: `-> (default)` at 04:09:57
-            // reported `8 removed over 0 worn addon(s)`). Re-equip after that
-            // and the addons still read this plugin's staged file with no row
-            // left to name what was under it, so `bodyDiffuse` hands back a
-            // path inside our own skins folder and the default gets called
-            // "Fitting Room". Everything downstream then measures a pack
-            // against what we ourselves wrote: the guard below is the same rule
-            // the rival list already applies a few lines down, applied to the
-            // one path that was skipping it.
             std::string virtualPath = bodyDiffuse;
             {
                 std::scoped_lock l(g_lock);
-                // ⚠ THE ROWS ANSWER THIS, NOT THE PACK NAME. Gating on a pack
-                // being worn used to skip the rows held across a detach, which
-                // are the honest originals for a character mid-clear and the
-                // one thing that keeps the page from blaming Mod Organizer for
-                // a slot this plugin wrote. A store with no rows falls through
-                // either way.
                 if (const auto it = g_store.find(*key); it != g_store.end()) {
                     for (const auto& w : it->second.written) {
-                        // ⚠ A ROW CAN BE POISONED TOO. If a slot was already
-                        // reading one of our files when it was first recorded,
-                        // the row learned that path as the original and is no
-                        // more honest than the live slot. Skipping it lets a
-                        // reload, which rebuilds the clone off the NIF, put a
-                        // real path back where a stored lie would have won.
                         if (w.slot == 0 && !w.original.empty() &&
                             !SkinPlan::IsOwnFile(w.original)) {
                             virtualPath = w.original;
                             break;
                         }
                     }
-                    // ⚠⚠ A WORN PACK HIDES EVERY PATH A RIVAL COULD SHARE, and
-                    // the field log caught it: with Sayble 4K on, the live slots
-                    // read
-                    //   textures\FittingRoom\skins\Sayble 4K\!UBE\Body\...
-                    // and no mod in the world carries that path, so the rival
-                    // scan matched every skin mod against this plugin's own
-                    // folder and found none of them.
-                    //
-                    // The originals are recorded exactly so this is answerable.
-                    // Swapping them back in leaves `paths` describing the skin
-                    // the LOAD ORDER gives this character, which is the only
-                    // thing a rival can be compared against, while a slot the
-                    // pack never touched keeps the live path it already had.
                     for (const auto& w : it->second.written) {
                         if (w.original.empty()) {
                             continue;
@@ -1303,14 +1036,6 @@ namespace OS::SkinApi {
                             info.paths.push_back(w.original);
                         }
                     }
-                    // ⚠⚠ AND THE HEAD'S, WHICH IS A SECOND LIST. ActorSkin keeps
-                    // `written` for the armour addons and `head` for the face,
-                    // because the head is painted through node overrides rather
-                    // than armour ones. Merging only the first cost the field a
-                    // round: every auto-linked skin arrived with
-                    // femalebody_1_d and femalebody_1_n and NO femalehead_d, so
-                    // a new body turned up under the old face and the two did
-                    // not match.
                     for (const auto& w : it->second.head) {
                         if (w.original.empty()) {
                             continue;
@@ -1319,11 +1044,6 @@ namespace OS::SkinApi {
                             info.paths.push_back(w.original);
                         }
                     }
-                    // ⚠ AND THE BARE BODY'S, WHICH IS A THIRD. On a character
-                    // wearing nothing this is the ONLY list holding a body
-                    // path, so leaving it out would put the head's cost back on
-                    // the body: every rival compared against a face and no
-                    // torso.
                     for (const auto& w : it->second.bare) {
                         if (w.original.empty()) {
                             continue;
@@ -1335,26 +1055,15 @@ namespace OS::SkinApi {
                 }
             }
 
-            // The guard the comment above this block describes. A path under
-            // our own skins folder is something we wrote, so it can never name
-            // what the load order gives this character. Saying nothing is the
-            // honest answer and the cards already draw that: an empty default
-            // is "the game's own skin, unnamed", where a wrong one is a rival
-            // list measured against a file we put there ourselves.
             if (!virtualPath.empty() && SkinPlan::IsOwnFile(virtualPath)) {
-                spdlog::warn("SkinApi: the body slot for '{}' still reads this plugin's own file "
-                             "'{}', and no stored row names what was under it, so the default "
-                             "cannot be named from either. Picking a skin and clearing it while "
-                             "the body is worn writes the row back.",
+                spdlog::warn(
+                    "SkinApi: the body slot for '{}' still reads our file '{}' with no stored row underneath, so the "
+                    "default can't be named. Pick a skin and clear it while worn to fix it",
                              a_actor->GetName() ? a_actor->GetName() : "(unnamed)", virtualPath);
                 virtualPath.clear();
                 info.ownFileUnderneath = true;
             }
 
-            // ⚠ AND THIS PLUGIN'S OWN FILES COME BACK OUT. Whatever the pack
-            // put on the character lives under the skins folder; a rival is a
-            // mod that supplies the path the pack REPLACED, never the
-            // replacement.
             std::erase_if(info.paths, [](const std::string& a_path) {
                 return SkinPlan::IsOwnFile(a_path);
             });
@@ -1363,28 +1072,19 @@ namespace OS::SkinApi {
                 const auto real     = ResolveRealPath(openable, false);
                 info.defaultPath    = virtualPath;
                 info.defaultName    = SkinPlan::DefaultNameFromPath(real, virtualPath);
-                // Once per actor: the three answers, so the field says which
-                // one named the default (the mods folder, the family folder,
-                // or nothing) without a second round.
                 static std::unordered_set<std::string> told;
                 if (told.insert(virtualPath).second) {
-                    spdlog::info("SkinApi: default skin for '{}': slot reads '{}', the open "
-                                 "resolves to '{}', so the default is called '{}'. {} live "
-                                 "skin file name(s).",
+                    spdlog::debug(
+                        "SkinApi: default skin for '{}': slot '{}', open resolves to '{}', so default is '{}'. {} "
+                        "live skin file name(s)",
                                  a_actor->GetName() ? a_actor->GetName() : "(unnamed)",
                                  virtualPath, real.empty() ? "(could not open)" : real,
                                  info.defaultName.empty() ? "(nothing)" : info.defaultName,
                                  info.names.size());
                 }
             }
-            // ⚠⚠ THE RIVAL SCAN IS KICKED FROM HERE BECAUSE THIS IS THE ONLY
-            // PLACE THE PATHS EXIST. RequestFit is queued, so the page cannot
-            // start the scan when it opens on a target: no slot has been read
-            // yet and the list would be built from nothing. Starting it at the
-            // end of the walk means it runs exactly once per measurement and the
-            // page never polls for the data to turn up.
             auto paths = info.paths;
-            auto body  = info.defaultPath;  // the body's own diffuse: what a skin IS
+            auto body  = info.defaultPath;  // the body's own diffuse: what a skin is
             {
                 std::scoped_lock l(g_lock);
                 g_fit[*key] = std::move(info);
@@ -1411,19 +1111,22 @@ namespace OS::SkinApi {
             const auto  snap = SkinPacks::Get();
             const auto* pack = SkinPacks::Find(*snap, packId);
             if (!pack) {
-                return;  // this rig has no such pack; the page says so
+                return;
             }
             std::size_t added   = 0;
             const auto  painted = PaintHead(a_actor, *key, *pack, &added);
-            // Once at info so a field log can say the seam fired, then debug:
-            // this runs after every head build for as long as a pack is worn.
+            std::vector<SkinPlan::HeadWritten> knownRows;
+            {
+                std::scoped_lock l(g_lock);
+                const auto&      row = g_store[*key];
+                knownRows = row.head;
+                knownRows.insert(knownRows.end(), row.bare.begin(), row.bare.end());
+            }
+            RepairHead(a_actor, pack, knownRows);
             static bool s_said = false;
             if (!s_said && painted != 0) {
                 s_said = true;
-                spdlog::info("SkinApi: '{}' head repainted after a head build: {} slot(s) from "
-                             "pack '{}' ({} newly written). This line existing at all is what "
-                             "separates 'the seam never fired' from 'it fired and had nothing "
-                             "to do'.",
+                spdlog::debug("SkinApi: '{}' head repainted after a head build: {} slot(s) from pack '{}' ({} new)",
                              a_actor->GetName() ? a_actor->GetName() : "(unnamed)", painted,
                              packId, added);
             } else {
@@ -1433,7 +1136,6 @@ namespace OS::SkinApi {
                               packId, added);
             }
         }
-
     }  // namespace
 
     void Request() {
@@ -1470,14 +1172,11 @@ namespace OS::SkinApi {
                          "could tell this mod when a body attaches.");
             return;
         }
-        // The armour override calls are v1 of the Override interface and the
-        // observer registration is v1 of the update manager; the floor is the
-        // one OverlayApi already holds the same object to.
         if (overrides->GetVersion() < IOverrideInterface::kCurrentPluginVersion ||
             updates->GetVersion() < IActorUpdateManager::kPluginVersion1) {
             g_status = Status::kTooOld;
-            spdlog::error("SkinApi: RaceMenu Override v{} / ActorUpdateManager v{} is older "
-                          "than this build was written against; the skin changer is off.",
+            spdlog::error(
+                "SkinApi: RaceMenu Override v{} / ActorUpdateManager v{} is too old, so the skin changer is off",
                           overrides->GetVersion(), updates->GetVersion());
             return;
         }
@@ -1504,13 +1203,13 @@ namespace OS::SkinApi {
             case Status::kNotRequested:
             case Status::kNoMessaging:
             case Status::kRaceMenuAbsent:
-                return "$FR_Skin_NoRaceMenu";
+                return "$MFR_Skin_NoRaceMenu";
             case Status::kNoOverride:
             case Status::kNoUpdateManager:
             case Status::kTooOld:
-                return "$FR_Skin_OldRaceMenu";
+                return "$MFR_Skin_OldRaceMenu";
         }
-        return "$FR_Skin_NoRaceMenu";
+        return "$MFR_Skin_NoRaceMenu";
     }
 
     std::string Current(RE::Actor* a_actor) {
@@ -1546,17 +1245,6 @@ namespace OS::SkinApi {
     }
 
     namespace {
-        // Every geometry under the player's face wearing a faceGen material,
-        // by node name. That material is the ONE that carries the tint
-        // composite.
-        //
-        // ⚠⚠ NOT WalkHead, AND THE DIFFERENCE IS NOT COSMETIC. WalkHead
-        // collects kFaceGenRGBTint(5), the brows and mouth a skin pack
-        // repaints; the head itself is kFaceGen(4) and is not in that list at
-        // all. Reusing it here would have written the override onto shapes
-        // that never read slot 6 and skipped the only shape that does, and the
-        // whole feature would have logged success and changed nothing. The
-        // late-rebake gate walks for kFaceGen for the same reason.
         void FaceGenHeadNodes(RE::NiAVObject* a_face, std::vector<std::string>& a_out) {
             RE::BSVisit::TraverseScenegraphGeometries(
                 a_face, [&](RE::BSGeometry* a_geom) -> RE::BSVisit::BSVisitControl {
@@ -1582,7 +1270,7 @@ namespace OS::SkinApi {
         }
         auto* const face = FaceNodeOf(a_actor);
         if (!face) {
-            return false;  // no head yet; the head-build seam calls again
+            return false;
         }
         std::vector<std::string> nodes;
         FaceGenHeadNodes(face, nodes);
@@ -1599,16 +1287,10 @@ namespace OS::SkinApi {
             g_override->SetNodeProperty(refr, false, name.c_str(), kKeyTexture,
                                         kSlotFaceTintComposite, paint, false);
         }
-        // Once at info so a field log can say the seam fired at all, then
-        // debug: this runs after every head build for as long as a look with a
-        // baked face is worn.
         static bool s_said = false;
         if (!s_said) {
             s_said = true;
-            spdlog::info("SkinApi: bound '{}' into the face tint composite on {} faceGen "
-                         "geometry(s). This line existing at all is what separates 'the "
-                         "export was never re-bound' from 'it was bound and something took "
-                         "it off again'.",
+            spdlog::debug("SkinApi: bound '{}' into the face tint on {} faceGen geometry(s)",
                          a_path, nodes.size());
         } else {
             spdlog::debug("SkinApi: bound '{}' into the face tint composite on {} faceGen "
@@ -1641,6 +1323,74 @@ namespace OS::SkinApi {
             return;
         }
         ReapplyHeadOnGameThread(a_actor);
+    }
+
+    void ReapplyBody(RE::Actor* a_actor) {
+        if (!Available() || !a_actor || !g_override) {
+            return;
+        }
+        const auto key = NpcKeyFor(a_actor->GetActorBase());
+        if (!key) {
+            return;
+        }
+        std::string packId;
+        {
+            std::scoped_lock l(g_lock);
+            const auto       it = g_store.find(*key);
+            if (it == g_store.end() || it->second.pack.empty()) {
+                return;
+            }
+            packId = it->second.pack;
+        }
+        const auto  snap = SkinPacks::EnsureScanned();
+        const auto* pack = SkinPacks::Find(*snap, packId);
+        if (!pack) {
+            static bool s_said = false;
+            if (!s_said) {
+                s_said = true;
+                spdlog::warn("SkinApi: body reapply found no pack '{}' among {} scanned, so the "
+                             "body keeps what it has.",
+                             packId, snap->packs.size());
+            }
+            return;
+        }
+        std::size_t                        added = 0, candidates = 0;
+        std::unordered_set<std::uintptr_t> seen;
+        for (int person = 0; person < 2; ++person) {
+            auto* const biped = a_actor->GetBiped1(person == 1).get();
+            if (!biped) {
+                continue;
+            }
+            for (std::uint32_t bit = 0; bit < 32; ++bit) {
+                const auto& obj    = biped->objects[bit];
+                auto* const object = obj.partClone.get();
+                auto* const armor  = obj.item ? obj.item->As<RE::TESObjectARMO>() : nullptr;
+                auto* const addon  = obj.addon;
+                if (!object || !armor || !addon ||
+                    !seen.insert(reinterpret_cast<std::uintptr_t>(object)).second) {
+                    continue;
+                }
+                ++candidates;
+                const auto fresh = PaintAddon(a_actor, *key, *pack, armor, addon, object);
+                added += fresh;
+                if (fresh == 0) {
+                    g_override->ApplyArmorOverrides(AsRaceMenuRef(a_actor), AsRaceMenuArmor(armor),
+                                                    AsRaceMenuAddon(addon),
+                                                    AsRaceMenuObject(object), false);
+                }
+            }
+        }
+        std::size_t       bareAdded = 0, bareShapes = 0;
+        const std::size_t barePainted = PaintBareSkin(a_actor, *key, *pack, &bareAdded, &bareShapes);
+        // Only when something was owed, so a settled point that finds the body
+        // already right costs a walk and says nothing.
+        if (added != 0 || bareAdded != 0) {
+            spdlog::info(
+                "SkinApi: '{}' body restored to pack '{}': {} slot(s) over {} worn addon(s), bare skin {} added, {} "
+                "painted over {} shape(s)",
+                         a_actor->GetName() ? a_actor->GetName() : "(unnamed)", packId, added,
+                         candidates, bareAdded, barePainted, bareShapes);
+        }
     }
 
     void RequestFit(RE::Actor* a_actor) {
@@ -1703,19 +1453,9 @@ namespace OS::SkinApi {
         g_fit.clear();
     }
 
-    // ---- the path edge, exposed ---------------------------------------------
-    //
-    // ⚠⚠ ONE OWNER, BECAUSE TWO READERS OF ONE ANSWER DRIFT IN THE GAP. The
-    // rival scan needs exactly what the fit walk needs: a slot's spelling made
-    // openable, and the real file a handle resolves to. Both were private here
-    // and copying them into the scan would have left two parsers of the same
-    // three texture-path spellings, one of which would eventually stop matching
-    // the other. These forward to the originals rather than moving them, so the
-    // field-proven code above is untouched.
     std::string OpenablePath(std::string_view a_slotPath) { return ToOpenable(a_slotPath); }
 
     std::string RealPathOf(const std::string& a_openable, bool a_directory) {
         return ResolveRealPath(a_openable, a_directory);
     }
-
 }  // namespace OS::SkinApi

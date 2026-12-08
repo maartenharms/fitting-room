@@ -1,11 +1,3 @@
-// Dye requirement tests. No SKSE, no engine, no ImGui: turning a rule and a
-// world reading into "what it takes, what you have, whether that is enough" is
-// arithmetic over two plain structs.
-//
-// The one thing this suite exists to pin down is that kNever does NOT come out
-// the other side as a requirement. It is what the loader substitutes for a rule
-// it could not parse, so drawing it as an ordinary locked swatch would send the
-// player off to earn something that does not exist.
 #include "DyeRequirements.h"
 
 #include <cstdio>
@@ -22,13 +14,6 @@ static int g_failures = 0;
 
 using namespace OS;
 
-// ⚠ NEVER INDEX r.clauses DIRECTLY. A CHECK that reaches past the end of an
-// empty vector takes the whole executable down with 0xC0000005, which prints
-// NOTHING: the suite then looks like one that was never built rather than one
-// that failed, and this branch has already lost time to exactly that twice.
-// Proven again here on the very first run of this suite, against the
-// unimplemented stub. Out of range hands back a default clause, so every
-// assertion below reports a FAIL and the run finishes.
 static const DyeClause& Clause(const DyeRequirements& a_r, std::size_t a_i) {
     static const DyeClause kNone{};
     return a_i < a_r.clauses.size() ? a_r.clauses[a_i] : kNone;
@@ -79,10 +64,7 @@ static DyeCondition Quest(const char* a_plugin, std::uint32_t a_formId) {
 int main() {
     const auto world = Character();
 
-    {  // THE INVERSE OF SkillByName, and it has to round trip for all eighteen.
-       // A hand-copied second table in the display layer is a table that can
-       // silently disagree with the one the parser reads, and the failure would
-       // be a swatch telling the player to train the wrong skill.
+    {  // The inverse of SkillByName, and it has to round trip for all eighteen.
         for (std::uint32_t av = kFirstSkillAV; av <= kLastSkillAV; ++av) {
             const auto name = SkillNameByAV(av);
             CHECK(!name.empty());
@@ -97,7 +79,7 @@ int main() {
         CHECK(SkillNameByAV(0).empty());
     }
 
-    {  // a level clause carries the requirement AND the reading beside it
+    {  // a level clause carries the requirement and the reading beside it
         const auto r = DescribeDyeRequirements({ Level(15) }, world);
         CHECK(!r.unreadable);
         CHECK(r.allMet);
@@ -120,9 +102,7 @@ int main() {
         CHECK(!Clause(r, 0).met);
     }
 
-    {  // a skill clause NAMES the skill. Skyrim's own Skills menu shows the
-       // fortified number while the rule reads the base, so the value beside
-       // the requirement is what answers "why is this still grey".
+    {  // a skill clause names the skill. Skyrim's own Skills menu shows the
         const auto r = DescribeDyeRequirements({ Skill(16, 65) }, world);
         CHECK(r.clauses.size() == 1);
         CHECK(Clause(r, 0).kind == DyeCondKind::kSkill);
@@ -135,7 +115,6 @@ int main() {
     }
 
     {  // a skill the world never gathered reads as zero rather than as absent,
-       // the same fail-closed answer Satisfied gives
         const auto r = DescribeDyeRequirements({ Skill(18, 1) }, world);  // Alteration
         CHECK(r.clauses.size() == 1);
         CHECK(Clause(r, 0).subject == "Alteration");
@@ -145,7 +124,7 @@ int main() {
     }
 
     {  // an ActorValue that is not one of the eighteen leaves the subject
-       // EMPTY rather than inventing a name. The UI needs to be able to tell.
+       // Empty rather than inventing a name. The UI needs to be able to tell.
         const auto r = DescribeDyeRequirements({ Skill(99, 10) }, world);
         CHECK(r.clauses.size() == 1);
         CHECK(Clause(r, 0).subject.empty());
@@ -155,7 +134,6 @@ int main() {
     }
 
     {  // a deed carries its own name through, so the UI can label the one it
-       // knows and still show an unknown one from a third party pack
         const auto met = DescribeDyeRequirements({ Deed("channelsDyed", 5) }, world);
         CHECK(met.clauses.size() == 1);
         CHECK(Clause(met, 0).kind == DyeCondKind::kDeed);
@@ -177,10 +155,9 @@ int main() {
         CHECK(!Clause(unknown, 0).met);
     }
 
-    {  // A QUEST HAS NO NUMBER. This module is pure, so it cannot reach
-       // TESForm to resolve a display name, and it must not pretend to: it
-       // hands back the plugin and the local form id and says there is no
-       // reading, so the UI writes something honest and generic.
+    {  // A quest has no number. This module is pure, so it cannot reach
+       // TESForm to resolve a display name, and it must not pretend to: it hands back the plugin and the local form id
+       // and says there is no reading, so the UI writes something honest and generic
         const auto done = DescribeDyeRequirements(
             { Quest("Skyrim.esm", 0x0002A12F) }, world);
         CHECK(done.clauses.size() == 1);
@@ -200,9 +177,7 @@ int main() {
         CHECK(!other.allMet);
     }
 
-    {  // AN ARRAY IS AN AND, so every clause is shown and each carries its own
-       // verdict. Reporting only the first unmet one would leave a player
-       // fixing them one reload at a time.
+    {  // An array is an and, so every clause is shown and each carries its own
         const auto r = DescribeDyeRequirements(
             { Level(15), Skill(10, 100), Deed("channelsDyed", 25) }, world);
         CHECK(r.clauses.size() == 3);
@@ -210,18 +185,14 @@ int main() {
         CHECK(Clause(r, 1).met);   // Smithing 100, they have 100
         CHECK(!Clause(r, 2).met);  // 25 channels, they have dyed 9
         CHECK(!r.allMet);
-        // Order is the rule's own order, not sorted by verdict: it is what the
-        // author wrote and what their file will show them.
         CHECK(Clause(r, 0).kind == DyeCondKind::kLevel);
         CHECK(Clause(r, 1).kind == DyeCondKind::kSkill);
         CHECK(Clause(r, 2).kind == DyeCondKind::kDeed);
     }
 
-    {  // kALWAYS EARNS NO CLAUSE. It cannot appear on a locked dye, and drawing
-       // "Always: met" as a requirement is noise on the one tooltip whose whole
-       // job is to say what is missing. It still counts as satisfied.
+    {  // kALWAYS earns no clause. It cannot appear on a locked dye, and drawing
         const auto only = DescribeDyeRequirements(
-            { DyeCondition{} }, world);  // the default kind IS kAlways
+            { DyeCondition{} }, world);  // the default kind is kAlways
         CHECK(!only.unreadable);
         CHECK(only.clauses.empty());
         CHECK(only.allMet);
@@ -241,11 +212,7 @@ int main() {
         CHECK(r.allMet);
     }
 
-    {  // ⚠ kNEVER IS NOT A CONDITION AND MUST NOT RENDER AS ONE. It is what the
-       // loader substitutes for a rule it could not parse, so there is nothing
-       // behind it a player could ever satisfy. It gets its own result, so the
-       // UI can say the fix is in the Unlocks folder instead of naming a
-       // requirement that does not exist.
+    {  // kNEVER is not a condition and must not render as one. It is what the
         DyeCondition never;
         never.kind = DyeCondKind::kNever;
 
@@ -255,11 +222,7 @@ int main() {
         CHECK(!r.allMet);
     }
 
-    {  // and it TAKES THE WHOLE RULE with it. An array is an AND, so one
-       // unparseable clause makes the rest unsatisfiable too, and listing the
-       // readable half beside it would read as the only thing standing in the
-       // way. Reaching the level would then change nothing and there would be
-       // no line anywhere saying why.
+    {  // and it takes the whole rule with it. An array is an and, so one
         DyeCondition never;
         never.kind = DyeCondKind::kNever;
 
@@ -276,8 +239,6 @@ int main() {
     }
 
     {  // allMet agrees with AllSatisfied on every shape above, because two
-       // functions that answer the same question and can disagree is how a
-       // swatch ends up grey with a tooltip saying everything is met.
         const std::vector<std::vector<DyeCondition>> rules{
             {},
             { DyeCondition{} },

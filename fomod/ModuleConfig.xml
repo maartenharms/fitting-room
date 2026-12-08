@@ -6,7 +6,7 @@
 	<!-- One DLL loads on both SE 1.5.97 and AE 1.6.317 and later, so there is no SE/AE
 	     file choice. The only choice is the STARTING SETUP, and since
 	     2026-08-11 it is settings and NOTHING ELSE: every option installs
-	     exactly the same files and they differ only in which FittingRoom.ini is
+	     exactly the same files and they differ only in which settings.ini is
 	     written. Game files ONLY in the install directives: the docs (LICENSE +
 	     README.txt) ship at the archive root, NOT installed to Data - flat docs
 	     at the Data root collide across mods and show as overwrite conflicts in
@@ -47,6 +47,7 @@
 		<folder source="core\SKSE" destination="SKSE" priority="0"/>
 		<folder source="core\Scripts" destination="Scripts" priority="0"/>
 		<folder source="core\Interface" destination="Interface" priority="0"/>
+		<folder source="core\FUCKs" destination="FUCKs" priority="0"/>
 		<folder source="core\textures" destination="textures" priority="0"/>
 		<file source="core\FittingRoomLore.esp" destination="FittingRoomLore.esp" priority="0"/>
 	</requiredInstallFiles>
@@ -233,20 +234,15 @@ Thanks for installing. An endorsement is always appreciated if you enjoy it.</de
 
 	     Every pattern below matches exactly one combination and all four
 	     combinations are covered. A missing pair would install NO ini, which is
-	     survivable (the plugin writes its own on first run) and would silently
+	     survivable (the code defaults stand in) and would silently
 	     ignore the player's answers, which is not.
 
 	     ⚠ THERE WERE TWELVE OF THESE UNTIL 2026-08-28, when the pages question
 	     went. Three page bundles times these four is where the other eight came
 	     from. -->
-	<!-- ⚠⚠ EACH PATTERN INSTALLS ITS INI TWICE SINCE 1.1.7 (2026-09-02). The live
-	     copy at SKSE\Plugins\FittingRoom.ini is what the plugin reads and writes,
-	     and a leftover in Overwrite or in a mod above shadows it: measured on the
-	     author's rig, where "Earn dyes" was answered here and never arrived. The
-	     second copy, SKSE\Plugins\FittingRoom\installer.ini, is a path the plugin
-	     never writes, so nothing shadows it, and it carries a stamp naming the zip
-	     and the answers; the plugin takes the eight answers from it once per
-	     install. See InstallerSeed.h. -->
+	<!-- The chosen settings.ini is FLICK's shipped defaults for Fitting Room. The
+	     player's changes go to settings_user.ini beside it, so nothing they set
+	     shadows what was installed. -->
 	<conditionalFileInstalls>
 		<patterns>
 			<pattern>
@@ -256,8 +252,7 @@ Thanks for installing. An endorsement is always appreciated if you enjoy it.</de
 					<flagDependency flag="face" value="safe"/>
 				</dependencies>
 				<files>
-					<file source="settings\lore-earn-safe\FittingRoom.ini" destination="SKSE\Plugins\FittingRoom.ini" priority="1"/>
-					<file source="settings\lore-earn-safe\FittingRoom.ini" destination="SKSE\Plugins\FittingRoom\installer.ini" priority="1"/>
+					<file source="settings\lore-earn-safe\settings.ini" destination="FUCKs\Fitting Room\settings.ini" priority="1"/>
 				</files>
 			</pattern>
 			<pattern>
@@ -267,8 +262,7 @@ Thanks for installing. An endorsement is always appreciated if you enjoy it.</de
 					<flagDependency flag="face" value="full"/>
 				</dependencies>
 				<files>
-					<file source="settings\lore-earn-full\FittingRoom.ini" destination="SKSE\Plugins\FittingRoom.ini" priority="1"/>
-					<file source="settings\lore-earn-full\FittingRoom.ini" destination="SKSE\Plugins\FittingRoom\installer.ini" priority="1"/>
+					<file source="settings\lore-earn-full\settings.ini" destination="FUCKs\Fitting Room\settings.ini" priority="1"/>
 				</files>
 			</pattern>
 			<pattern>
@@ -278,8 +272,7 @@ Thanks for installing. An endorsement is always appreciated if you enjoy it.</de
 					<flagDependency flag="face" value="safe"/>
 				</dependencies>
 				<files>
-					<file source="settings\lore-free-safe\FittingRoom.ini" destination="SKSE\Plugins\FittingRoom.ini" priority="1"/>
-					<file source="settings\lore-free-safe\FittingRoom.ini" destination="SKSE\Plugins\FittingRoom\installer.ini" priority="1"/>
+					<file source="settings\lore-free-safe\settings.ini" destination="FUCKs\Fitting Room\settings.ini" priority="1"/>
 				</files>
 			</pattern>
 			<pattern>
@@ -289,8 +282,7 @@ Thanks for installing. An endorsement is always appreciated if you enjoy it.</de
 					<flagDependency flag="face" value="full"/>
 				</dependencies>
 				<files>
-					<file source="settings\lore-free-full\FittingRoom.ini" destination="SKSE\Plugins\FittingRoom.ini" priority="1"/>
-					<file source="settings\lore-free-full\FittingRoom.ini" destination="SKSE\Plugins\FittingRoom\installer.ini" priority="1"/>
+					<file source="settings\lore-free-full\settings.ini" destination="FUCKs\Fitting Room\settings.ini" priority="1"/>
 				</files>
 			</pattern>
 			<pattern>
@@ -300,8 +292,7 @@ Thanks for installing. An endorsement is always appreciated if you enjoy it.</de
 					<flagDependency flag="face" value="safe"/>
 				</dependencies>
 				<files>
-					<file source="settings\freeform-earn-safe\FittingRoom.ini" destination="SKSE\Plugins\FittingRoom.ini" priority="1"/>
-					<file source="settings\freeform-earn-safe\FittingRoom.ini" destination="SKSE\Plugins\FittingRoom\installer.ini" priority="1"/>
+					<file source="settings\freeform-earn-safe\settings.ini" destination="FUCKs\Fitting Room\settings.ini" priority="1"/>
 				</files>
 			</pattern>
 			<pattern>
@@ -311,8 +302,7 @@ Thanks for installing. An endorsement is always appreciated if you enjoy it.</de
 					<flagDependency flag="face" value="full"/>
 				</dependencies>
 				<files>
-					<file source="settings\freeform-earn-full\FittingRoom.ini" destination="SKSE\Plugins\FittingRoom.ini" priority="1"/>
-					<file source="settings\freeform-earn-full\FittingRoom.ini" destination="SKSE\Plugins\FittingRoom\installer.ini" priority="1"/>
+					<file source="settings\freeform-earn-full\settings.ini" destination="FUCKs\Fitting Room\settings.ini" priority="1"/>
 				</files>
 			</pattern>
 			<pattern>
@@ -322,8 +312,7 @@ Thanks for installing. An endorsement is always appreciated if you enjoy it.</de
 					<flagDependency flag="face" value="safe"/>
 				</dependencies>
 				<files>
-					<file source="settings\freeform-free-safe\FittingRoom.ini" destination="SKSE\Plugins\FittingRoom.ini" priority="1"/>
-					<file source="settings\freeform-free-safe\FittingRoom.ini" destination="SKSE\Plugins\FittingRoom\installer.ini" priority="1"/>
+					<file source="settings\freeform-free-safe\settings.ini" destination="FUCKs\Fitting Room\settings.ini" priority="1"/>
 				</files>
 			</pattern>
 			<pattern>
@@ -333,8 +322,7 @@ Thanks for installing. An endorsement is always appreciated if you enjoy it.</de
 					<flagDependency flag="face" value="full"/>
 				</dependencies>
 				<files>
-					<file source="settings\freeform-free-full\FittingRoom.ini" destination="SKSE\Plugins\FittingRoom.ini" priority="1"/>
-					<file source="settings\freeform-free-full\FittingRoom.ini" destination="SKSE\Plugins\FittingRoom\installer.ini" priority="1"/>
+					<file source="settings\freeform-free-full\settings.ini" destination="FUCKs\Fitting Room\settings.ini" priority="1"/>
 				</files>
 			</pattern>
 		</patterns>

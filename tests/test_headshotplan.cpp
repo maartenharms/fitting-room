@@ -1,7 +1,7 @@
 // Pure-logic tests for what the camera frames while a head part is browsed
 // (HeadShotPlan.h). No engine, no RE:: types.
 //
-// The case that carries this file is the DISCOVERED SLOT. Horns and cat ears
+// The case that carries this file is the discovered slot. Horns and cat ears
 // are not HeadPart::Kind values and never can be, so a reader that answers
 // "what is the shot on" by asking for a Kind says "nothing" for every one of
 // them, and the caller walks on into a branch that frames the body.
@@ -41,8 +41,8 @@ namespace {
     const Shot kHairShot{ "NPC Head [Head]", 0.85f };
     const Shot kFaceShot{ "NPC Head [Head]", 0.95f };
 
-    // The three MEASURED on the reference rig 2026-08-13: NK_HornSlider on 32,
-    // ED Horns on 106, Chooey's ears on 110.
+    // The three measured on the reference rig: NK_HornSlider on 32, ED Horns on
+    // 106, Chooey's ears on 110.
     const Slot kMeasuredSlots[] = { 32u, 106u, 110u };
 
     void TestTheFourNamedKindsKeepTheirShots() {
@@ -53,12 +53,12 @@ namespace {
     }
 
     void TestADiscoveredSlotFramesTheHead() {
-        // ⚠⚠ THE REGRESSION THIS FILE EXISTS FOR (user 2026-08-19: "when we are
-        // selecting the head extras we are focused on the torso instead of
-        // being properly focused on the head"). None of these is a Kind, so a
-        // Kind-only reader returned an invalid shot and EditorUI fell through to
-        // its armour branch, which defaults to the body bit and turns the camera
-        // on NPC Spine2 [Spn2].
+        // The regression this file exists for (user: "when we are selecting the
+        // head extras we are focused on the torso instead of being properly
+        // focused on the head"). None of these is a Kind, so a Kind-only reader
+        // returned an invalid shot and EditorUI fell through to its armour
+        // branch, which defaults to the body bit and turns the camera on NPC
+        // Spine2 [Spn2].
         for (const Slot slot : kMeasuredSlots) {
             CHECK(ShotFor(OfSlot(slot)).Valid());
             CHECK(ShotFor(OfSlot(slot)) == kHairShot);
@@ -81,7 +81,7 @@ namespace {
     }
 
     void TestEverySelectionGetsItsOwnKey() {
-        // The driver fires on a CHANGE of this string, so two head dimensions
+        // The driver fires on a change of this string, so two head dimensions
         // sharing one key means picking the second never re-frames.
         const std::string keys[] = {
             KeyFor(OfKind(Kind::kHair)),  KeyFor(OfKind(Kind::kEyes)),

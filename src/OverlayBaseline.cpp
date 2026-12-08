@@ -7,13 +7,7 @@
 #include <mutex>
 
 namespace OS::OverlayBaseline {
-
     namespace {
-        // ⚠ ANY THREAD. OverlayApi::Write is documented safe to call from the
-        // render thread (the editor draws through FUCK's Present hook and the
-        // work is marshaled by handle), so the record it feeds is reachable
-        // from there too. The lock is uncontended in practice: a write is a
-        // user action, not a per-frame one.
         std::mutex                  g_mutex;
         ProfileCodec::OverlaysBlock g_block;
         bool                        g_any{ false };
@@ -29,9 +23,6 @@ namespace OS::OverlayBaseline {
         if (!IsPlayer(a_actor) || a_node.empty()) {
             return;
         }
-        // The node string is what skee keys on; the location and index are what
-        // a look's block is addressed by, and the installed layer list is the
-        // only thing that maps between them.
         const OverlayPlan::Layer* found = nullptr;
         for (const auto& layer : OverlayApi::Layers()) {
             if (layer.node == a_node) {
@@ -101,16 +92,6 @@ namespace OS::OverlayBaseline {
     }
 
     namespace {
-        // Reset by NoteLoadBoundary, spent by the checks that run after it.
-        // ⚠⚠ TWO SHOTS, NOT ONE, AND THE 23:45 FIELD ROUND IS WHY. The single
-        // converge ran half a second after the load, its writes and their
-        // pushes landed first, and skee's cosave replay and the engine's own
-        // rebuilds repainted the clones AFTER us: the store ended right and
-        // the drawn face pale. The second armed check runs seconds later, on
-        // the far side of that storm, which is the same answer Body-Changer-NG
-        // measured for the same fight (verify again after skee's last deferred
-        // rebuild). Atomic because the load path and the game-thread check
-        // race only in the harmless direction (an extra push is idempotent).
         std::atomic<int> g_convergeShots{ 0 };
     }  // namespace
 
@@ -137,8 +118,7 @@ namespace OS::OverlayBaseline {
         }
         Restore(block);
         spdlog::info(
-            "OverlayBaseline: the record re-synced from skee's store ({} "
-            "layer(s) with art), so a visit's edits are the record's now too.",
+            "OverlayBaseline: the record re-synced from skee's store ({} layer(s) with art)",
             withArt);
     }
 
@@ -149,32 +129,32 @@ namespace OS::OverlayBaseline {
         if (!HasAny()) {
             return 0;  // nothing recorded for this character; silence is correct
         }
-        // One read of every installed layer feeds both the judgement and the
-        // clear pass, so the two cannot see different stores.
         const auto& layers = OverlayApi::Layers();
         std::vector<std::pair<OverlayPlan::Layer, OverlayPlan::LayerState>> live;
         live.reserve(layers.size());
         for (const auto& layer : layers) {
             live.emplace_back(layer, OverlayApi::Read(a_actor, layer.node));
         }
+        std::size_t bared = 0;
+        for (const auto& [layer, state] : live) {
+            if (HoldsBareOverride(state)) {
+                OverlayApi::Clear(a_actor, layer.node);
+                ++bared;
+            }
+        }
+        if (bared > 0) {
+            spdlog::info(
+                "OverlayBaseline: {} empty layer(s) stored the default texture, which draws as a flat colour, so they "
+                "were repainted",
+                         bared);
+        }
         const auto block = Snapshot();
         std::vector<std::pair<OverlayPlan::Layer, const char*>> disagreements;
         const auto verdict = JudgeStore(block, live, &disagreements);
-        // The instrument the 21:41 round was missing: WHICH layer, WHICH
-        // channel. Filled by the same pass that reached the verdict, so the
-        // two cannot describe different stores.
         for (const auto& [layer, why] : disagreements) {
             spdlog::debug("OverlayBaseline: '{}' disagrees with the record: {}.",
                           layer.node, why);
         }
-        // ⚠⚠ AGREEMENT AT THE STORE PROVES NOTHING ABOUT THE 3D. Field
-        // 2026-09-01 21:41: the rebuilt clones drew Almalexia's black-tinted
-        // skeleton art UNTINTED while the store still agreed with the record,
-        // because no skin repaint ran on that load's path and so no node push
-        // ever put the stored appearance back. Once per load the record is
-        // pushed anyway; the write is idempotent against a store that already
-        // agrees and it lands on the nodes, which is the half no store-level
-        // judge can see.
         bool convergeOwed = false;
         for (int shots = g_convergeShots.load(std::memory_order_acquire);
              shots > 0;) {
@@ -196,11 +176,6 @@ namespace OS::OverlayBaseline {
         std::size_t skipped = 0;
         for (const auto& info : OverlayPlan::kLocations) {
             for (const auto& entry : block.byLocation[OverlayPlan::Slot(info.location)]) {
-                // ⚠ A CLAIM OF THE DEFAULT IS NOT A WRITE. An entry whose art
-                // is the default texture, however spelled, means "bare"; the
-                // clear pass below is how bareness is made, and writing the
-                // spelled-out path would bind a variant the engine resolves
-                // wrong (a 'textures\' prefix doubles on the way down).
                 if (!OccupiedLoose(entry.state)) {
                     continue;
                 }
@@ -212,9 +187,6 @@ namespace OS::OverlayBaseline {
                     }
                 }
                 if (!slot) {
-                    // Recorded on a rig with more layers of this location than
-                    // this one has; the counts come from skee64.ini. Same
-                    // reasoning as ProfileApply's own overlay step.
                     ++skipped;
                     continue;
                 }
@@ -222,14 +194,6 @@ namespace OS::OverlayBaseline {
                 ++written;
             }
         }
-        // ⚠⚠ THE DIVERGED STORE'S EXTRAS COME OFF, or the re-assert is additive
-        // and the two looks wear each other, which is the exact 2026-08-27
-        // shape StepOverlays already cures at apply time. A layer the record
-        // does not claim, wearing art, is the stale half of skee's cosave; a
-        // layer it claims AS BARE (a default-art entry) comes off the same
-        // way. Clear goes through OverlayApi, whose Forget is a no-op for a
-        // layer the record never held, so the record survives its own clear
-        // pass.
         std::size_t cleared = 0;
         if (verdict == StoreVerdict::kDiverged) {
             for (const auto& [layer, state] : live) {
@@ -244,18 +208,7 @@ namespace OS::OverlayBaseline {
                 ++cleared;
             }
         }
-        // The settled point ProfileApply's own step uses: skee never paints the
-        // first person clones, so they are done here too or the hands come back
-        // bare.
         Overlay1P::PaintPlayer(a_actor);
-        // ⚠⚠ AND THE MATERIALS ARE ASKED FOR AGAIN AT SETTLE. The writes above
-        // each end in their own deferred push, but the 23:45 field round
-        // measured what that is worth half a second into a load: skee's cosave
-        // replay and the engine's rebuilds repaint the clones AFTER those
-        // pushes, so the store ends right and the face draws the pre-push
-        // state (a black-tinted layer as a pale one). The coalescing arm fires
-        // once the repaints stop, which is the one point in the storm worth
-        // owning.
         OverlayApi::ArmNodePropertyPush(a_actor);
         if (verdict == StoreVerdict::kVacuum) {
             spdlog::info(
@@ -263,22 +216,15 @@ namespace OS::OverlayBaseline {
                 "recorded layer(s) went back on ({} skipped for missing slots).",
                 written, skipped);
         } else if (verdict == StoreVerdict::kAgrees) {
-            spdlog::info(
-                "OverlayBaseline: the store agrees with the record and the "
-                "record was pushed once anyway ({} layer(s), {} skipped), so "
-                "the drawn state cannot have drifted from what the store "
-                "agrees on.",
+            spdlog::debug(
+                "OverlayBaseline: the store matches the record, pushed once anyway ({} layer(s), {} skipped)",
                 written, skipped);
         } else {
             spdlog::info(
-                "OverlayBaseline: skee came up holding a DIFFERENT set than "
-                "this save's record, so the record went back on: {} written, {} "
-                "stale layer(s) cleared, {} skipped for missing slots. The "
-                "record follows every author, RaceMenu visits included, so it "
-                "is the newest truth at a load boundary.",
+                "OverlayBaseline: skee restored a different set than this save's record, so the record went back on: "
+                "{} written, {} stale layer(s) cleared, {} skipped for missing slots",
                 written, cleared, skipped);
         }
         return written;
     }
-
 }  // namespace OS::OverlayBaseline

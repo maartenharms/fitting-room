@@ -1,37 +1,5 @@
 #pragma once
 
-// Pure shape-checking half of the Advanced-condition parser. No RE::, no
-// engine - this header compiles into a pure-logic test executable, same
-// discipline as RuleModel.h and WeaponSlots.h (see
-// tests/test_advancedconditionparse.cpp).
-//
-// Splits and validates the TEXT SHAPE of one clause:
-//
-//   FunctionName <op> <value>
-//   IsSneaking == 1
-//   IsInCombat == 0
-//
-// Advanced conditions are PARAMETERLESS ONLY - see AdvancedCondition.cpp's
-// file banner for why (a form-shaped token resolves to SOME live TESForm*
-// regardless of what FormType the target function actually wants, and
-// Bethesda's condition-function bodies cast without checking, so a
-// resolvable-but-wrong-kind form is silent type confusion, not a refusal).
-// A clause naming any parameter at all - "GetDistance Skyrim.esm|0x14 <=
-// 256" - is refused here, unconditionally, before RE:: is ever involved.
-//
-// What this header can answer without the engine: whether the operator is
-// one of the six known symbols, whether the trailing value parses as a
-// number, and - used only to make a REFUSAL message clearer, not to accept
-// anything - whether a token looks like a plugin form reference
-// ("Plugin.esp|0xID") or a plain integer. FormParam/IntParam/TryParseFormParam
-// /TryParseIntParam are no longer wired into Parse()'s accept path, but are
-// kept, tested, and commented deliberately: the rationale for going
-// parameterless is that it is reversible - parameters can come back later
-// behind a real per-function FormType table, and these are the building
-// blocks that table would need. This header has NO opinion on whether the
-// function name is real or condition-usable - that needs RE::SCRIPT_FUNCTION
-// and lives in AdvancedCondition.cpp instead.
-
 #include <charconv>
 #include <cstdint>
 #include <optional>
@@ -42,7 +10,6 @@
 #include <vector>
 
 namespace OS::AdvancedConditionParse {
-
     enum class Op : std::uint8_t { kEq, kNe, kGt, kGe, kLt, kLe };
 
     [[nodiscard]] inline std::optional<Op> ParseOp(std::string_view a_text) {
@@ -70,25 +37,14 @@ namespace OS::AdvancedConditionParse {
     };
     using Param = std::variant<FormParam, IntParam>;
 
-    // Parameterless by construction: Parse() below refuses any clause naming
-    // a parameter, so there is no params field to carry one.
     struct ParsedClause {
         std::string functionName;
         Op          op{ Op::kEq };
         float       value{ 0.0f };
     };
 
-    // Recognises "Plugin.ext|0xID" - the '|' must be present with text on
-    // both sides, and the right side MUST carry the "0x"/"0X" prefix. That
-    // last part is deliberate, not an oversight: without it, "Plugin.esp|20"
-    // would silently mean something different depending on whether it is
-    // read as decimal 20 or (the author's likely intent, given the
-    // documented syntax always shows "0x...") hex 0x20. Requiring the
-    // prefix turns that ambiguity into a clean refusal - the token then
-    // falls through to TryParseIntParam, which also fails on a string
-    // containing '.' and '|', so the caller reports a single unambiguous
-    // "not a number or a form reference" error instead of silently
-    // resolving the wrong form.
+    // Recognises "Plugin.ext|0xID" - the '|' must be present with text on both sides, and the right side must carry the
+    // "0x"/"0X" prefix
     [[nodiscard]] inline std::optional<FormParam> TryParseFormParam(std::string_view a_token) {
         const auto bar = a_token.find('|');
         if (bar == std::string_view::npos || bar == 0 || bar + 1 >= a_token.size()) {
@@ -109,15 +65,7 @@ namespace OS::AdvancedConditionParse {
         return FormParam{ std::string(modName), id };
     }
 
-    // Plain integer literal: optional leading '-', optional "0x"/"0X" hex.
-    //
-    // Cannot represent INT32_MIN: the sign is stripped and re-applied to a
-    // positive magnitude, and 2147483648 (the un-negated magnitude of
-    // INT32_MIN) does not fit in int32_t, so from_chars reports it out of
-    // range and this returns nullopt instead of -2147483648. Fails safe (a
-    // refusal, not a wrong value), and this function is not currently wired
-    // into anything RE:: touches - not fixed for that reason, not because it
-    // is unfixable.
+    // Plain integer literal: optional leading '-', optional "0x"/"0X" hex
     [[nodiscard]] inline std::optional<std::int32_t> TryParseIntParam(std::string_view a_token) {
         bool             negative = false;
         std::string_view text     = a_token;
@@ -141,9 +89,6 @@ namespace OS::AdvancedConditionParse {
         return negative ? -magnitude : magnitude;
     }
 
-    // Splits on whitespace. No quoting - none of the syntax's tokens
-    // (function names, Plugin.esp|0xID, operators, numbers) ever contain a
-    // space, so none is needed.
     [[nodiscard]] inline std::vector<std::string> Tokenize(const std::string& a_text) {
         std::vector<std::string> out;
         std::istringstream       stream{ a_text };
@@ -184,12 +129,6 @@ namespace OS::AdvancedConditionParse {
         }
         clause.value = value;
 
-        // Parameterless only (see the file banner): anything between the
-        // function name and the operator means the clause names a
-        // parameter, which is refused unconditionally here rather than
-        // parsed - regardless of whether it looks like a form reference, an
-        // integer, or neither. TryParseFormParam is still used, but only to
-        // make the refusal message name what it saw.
         if (tokens.size() != 3) {
             const std::string& firstParamTok = tokens[1];
             if (TryParseFormParam(firstParamTok)) {
@@ -206,5 +145,4 @@ namespace OS::AdvancedConditionParse {
 
         return clause;
     }
-
 }  // namespace OS::AdvancedConditionParse

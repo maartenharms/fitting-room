@@ -3,8 +3,11 @@
 #include "PCH.h"
 #include "SkinApi.h"  // the node-override write; the pooled material is not ours to touch
 
-namespace OS::LookFaceTint {
+#include <filesystem>
+#include <string>
+#include <system_error>
 
+namespace OS::LookFaceTint {
     namespace {
         std::string g_jslot;
     }  // namespace
@@ -25,12 +28,25 @@ namespace OS::LookFaceTint {
         if (a_jslot.empty()) {
             return {};
         }
-        // ⚠ THE FOLDER IS skee's AND THE SHAPE IS THE EXPORTER'S. The late
-        // rebake gate reads the other end of this same string
-        // (HeadBuildHook's "chargen\\exported\\" find), so the two must agree;
-        // they are kept as one literal here rather than two.
         return "Textures\\CharGen\\Exported\\" + a_jslot + ".dds";
     }
+
+    namespace {
+        std::string ExportOnDisk(const std::string& a_path) {
+            std::error_code ec;
+            const auto      full = std::filesystem::path("Data") / a_path;
+            const bool      there = std::filesystem::is_regular_file(full, ec);
+            if (ec) {
+                return "could not ask (" + ec.message() + ")";
+            }
+            if (!there) {
+                return "not under Data either";
+            }
+            const auto size = std::filesystem::file_size(full, ec);
+            return "PRESENT under Data, " + std::to_string(ec ? 0 : size) +
+                   " B, so the resource system refused a file that exists";
+        }
+    }  // namespace
 
     bool Apply(RE::Actor* a_actor) {
         if (!a_actor || g_jslot.empty()) {
@@ -40,29 +56,20 @@ namespace OS::LookFaceTint {
         if (path.empty()) {
             return false;
         }
-        // ⚠⚠ std::filesystem IS BLIND TO ARCHIVES and a look's export is
-        // ordinarily a loose file in the overwrite, but a packed one is a
-        // legitimate install. Ask the resource system, which sees both.
         {
             RE::BSResourceNiBinaryStream stream{ path.c_str() };
             if (!stream.good()) {
-                // ⚠ NOT AN ERROR, and deliberately not a warning either: a
-                // look whose export the user deleted is a normal state, and
-                // the owed rebake is the correct fallback for it. Once, so a
-                // field log can tell "the file is gone" from "we never tried".
                 static bool s_said = false;
                 if (!s_said) {
                     s_said = true;
-                    spdlog::info("LookFaceTint: '{}' names no readable file, so the face "
-                                 "falls back to the rebake from this save's tint list. "
-                                 "That is the right answer for a deleted export and the "
-                                 "wrong one for a look that still has its detail.",
-                                 path);
+                    spdlog::info(
+                        "LookFaceTint: '{}' names no readable file, so the face is rebaked from this save's tints. "
+                        "ExportOnDisk: {}",
+                                 path, ExportOnDisk(path));
                 }
                 return false;
             }
         }
         return SkinApi::ApplyFaceTintFile(a_actor, path);
     }
-
 }  // namespace OS::LookFaceTint

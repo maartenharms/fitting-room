@@ -1,4 +1,4 @@
-// Codec tests. No SKSE, no engine - Encode/Decode operate on plain bytes.
+// Codec tests. No SKSE, no engine: Encode/Decode operate on plain bytes.
 #include "DyeBlend.h"
 #include "NpcAssignments.h"
 #include "Outfit.h"
@@ -24,8 +24,6 @@ static void PutLE32(std::vector<std::byte>& a_out, std::uint32_t a_v) {
     }
 }
 
-// Frozen length-prefixed string, the codec's v1 on-disk shape - local like
-// PutLE32, and for the same reason (see its comment above).
 static void PutStrV1(std::vector<std::byte>& a_out, const std::string& a_s) {
     PutLE32(a_out, static_cast<std::uint32_t>(a_s.size()));
     for (char c : a_s) {
@@ -33,14 +31,6 @@ static void PutStrV1(std::vector<std::byte>& a_out, const std::string& a_s) {
     }
 }
 
-// Frozen shape of Encode() from before the v2 weapon block existed
-// (armor-only: count, active, then per outfit name/favorite/slot-entries).
-// A real 0.1.1-era save's co-save bytes look exactly like this. Decoding
-// them correctly under the current (v2) codec is the single most important
-// guarantee in this file - see the CRITICAL note in PersistenceCodec.h.
-// Built ONLY on the local PutLE32/PutStrV1 above, never on the production
-// detail:: primitives - an oracle that shares the code under test would
-// silently drift with it.
 static std::vector<std::byte> EncodeV1(const OS::OutfitLibrary& a_lib) {
     using namespace OS;
     std::vector<std::byte> out;
@@ -72,9 +62,6 @@ static std::vector<std::byte> EncodeV1(const OS::OutfitLibrary& a_lib) {
     return out;
 }
 
-// One v9 dye entry: the slot bit, a channel count, then that many channels of
-// FOUR bytes each. Channels not named are written off, which is what SetDye
-// leaves them as.
 static void PutV9DyeEntry(
     std::vector<std::byte>& a_out, std::uint32_t a_bit,
     std::initializer_list<std::pair<std::size_t, std::array<std::uint8_t, 3>>> a_set) {
@@ -94,19 +81,6 @@ static void PutV9DyeEntry(
     }
 }
 
-// A v9 LIBR payload holding ONE outfit with no styles, hand built.
-//
-// ⚠ v9 CANNOT BE FORGED BY TRUNCATING A CURRENT ENCODE ANY MORE, and that is
-// the whole reason this exists. Every version through v12 APPENDED, so an older
-// shape was always a PREFIX of a newer one and `Encode(lib)` minus a suffix was
-// a genuine older payload. v13 writes a strength byte INSIDE each dye channel,
-// so a DYED library's v9 bytes are not a prefix of its v13 bytes and no
-// resize() reaches them. An undyed library is still forgeable that way, because
-// PutChannel is never called for it; a dyed one has to be built by hand.
-//
-// Built only on the local primitives above, never on production detail::, for
-// the same reason EncodeV1 is: an oracle that shares the code under test
-// silently drifts with it.
 static std::vector<std::byte> EncodeV9OneOutfit(const std::string& a_name,
                                                 OS::HairMode           a_hair,
                                                 std::uint32_t          a_dyeEntryCount,
@@ -130,7 +104,7 @@ static std::vector<std::byte> EncodeV9OneOutfit(const std::string& a_name,
     PutLE32(out, 0);                                        // hairStyle localFormID (v7)
     PutLE32(out, a_dyeEntryCount);                          // dye entries (v8, v9)
     out.insert(out.end(), a_dyeEntries.begin(), a_dyeEntries.end());
-    return out;  // and STOPS: no weapon dye (v10), no custom body (v11), no
+    return out;  // and stops: no weapon dye (v10), no custom body (v11), no
                  // eyes or brows (v12), no strength (v13)
 }
 
@@ -187,10 +161,6 @@ int main() {
         for (std::size_t i = 0; i < kMaxOutfits; ++i) {
             CHECK(lib.Create("Saved outfit") == static_cast<int>(i));
         }
-        // ⚠ DERIVED, NOT TYPED. These were 10 and 9 and went stale the moment
-        // the cap moved, which is the whole point of filling the library with
-        // a loop over kMaxOutfits: the test is about a FULL library round
-        // tripping, not about the number ten.
         CHECK(lib.Count() == kMaxOutfits);
         lib.Activate(kMaxOutfits - 1);
         CHECK(lib.ActiveIndex() == static_cast<int>(kMaxOutfits) - 1);
@@ -235,10 +205,7 @@ int main() {
         CHECK(!Decode(evil, kCodecVersion, out));
     }
 
-    {  // an over-long name whose bytes ARE all present: only the kMaxStringLen
-       // cap can reject it - Need(len) alone cannot, since the 600 bytes exist.
-       // (The all-0xFF case above dies earlier on count>kMaxOutfitCount, so it
-       // never reaches Reader::Str; this record is otherwise fully valid.)
+    {  // an over-long name whose bytes are all present: only the kMaxStringLen
         std::vector<std::byte> buf;
         PutLE32(buf, 1);                       // count = 1
         PutLE32(buf, 0);                       // active = 0 (none)
@@ -265,7 +232,7 @@ int main() {
         CHECK(!Decode(bytes, kCodecVersion, out));
     }
 
-    {  // a non-empty library with NO active outfit round-trips: exercises the
+    {  // a non-empty library with no active outfit round-trips: exercises the
        // active==0 -> Deactivate() branch with count>0, and clears any stale
        // active index already sitting in the target.
         OutfitLibrary lib;
@@ -275,7 +242,7 @@ int main() {
 
         OutfitLibrary out;
         out.Create("stale");
-        out.Activate(0);                       // target starts WITH an active outfit
+        out.Activate(0);                       // target has an active outfit
         CHECK(out.ActiveIndex() == 0);
         CHECK(Decode(Encode(lib), kCodecVersion, out));
         CHECK(out.Count() == 2);
@@ -336,9 +303,6 @@ int main() {
     }
 
     {  // v1 bytes decode cleanly under the current (v2) codec: a save
-       // written by 0.1.1 must still load. Armor entries restore exactly;
-       // the weapon dimension - which v1 bytes never had - stays all
-       // passthrough rather than being left uninitialized or rejected.
         OutfitLibrary lib;
         const int a = lib.Create("Court Dress");
         lib.At(a)->favorite = true;
@@ -400,13 +364,6 @@ int main() {
     }
 
     {  // v12: eyes and brows round-trip, independently of each other and of the
-       // hair style they sit beside on the wire.
-       //
-       // Independence is the case worth pinning rather than the round trip
-       // itself. All three are a mod name plus a form id written back to back,
-       // so a decoder that read them in the wrong order, or reused one field for
-       // two, still decodes without error and still passes any test that sets
-       // only one of them.
         OutfitLibrary lib;
         const int     idx = lib.Create("Face");
         lib.At(idx)->hairStyle = StyleRefKey{ "Hair.esp", 0x111 };
@@ -424,7 +381,7 @@ int main() {
         }
     }
 
-    {  // v12: an outfit may name eyes and NOT brows. Empty is the
+    {  // v12: an outfit may name eyes and not brows. Empty is the
        // leave-their-own-alone value, so it has to survive as empty rather than
        // being filled in from its neighbour.
         OutfitLibrary lib;
@@ -441,25 +398,11 @@ int main() {
         }
     }
 
-    {  // ⚠ THE ONE THAT PROTECTS EXISTING SAVES. A v11 record has no eye or brow
-       // bytes at all, and must still decode, keeping everything it does carry
-       // and leaving both new fields empty.
-       //
-       // This is the case Decode's own header warns about: the LIBR record is
-       // every save's own outfit library, so a decoder that stopped accepting an
-       // older version would silently empty the library of every player who
-       // upgrades. Built by encoding at the current version and cutting the v12
-       // suffix back off, which also pins that the suffix is exactly 16 bytes
-       // and sits last.
+    {  // The one that protects existing saves. A v11 record has no eye or brow
         OutfitLibrary lib;
         const int     idx = lib.Create("Old");
         lib.At(idx)->hairStyle = StyleRefKey{ "Hair.esp", 0x555 };
         lib.Activate(idx);
-        // ⚠ EYES AND BROWS LEFT EMPTY DELIBERATELY. The suffix is a length-
-        // prefixed STRING plus a u32 per part, so a named reference does not
-        // occupy a fixed 16 bytes and truncating by 16 would cut into the middle
-        // of the custom-body ID instead. Empty is what makes the suffix exactly
-        // 4 + 4 + 4 + 4, which is the shape being pinned.
         auto v11 = Encode(lib);
         CHECK(v11.size() > 24);
         v11.resize(v11.size() - 1);   // drop the v23 push-up byte
@@ -483,7 +426,7 @@ int main() {
         }
     }
 
-    {  // hidden style survives follower co-save round-trip and can be shown again
+    {
         OutfitLibrary lib;
         const int idx = lib.Create("Covered");
         lib.At(idx)->SetStyle(kBitBody, StyleRefKey{ "Armors.esp", 0x801 });
@@ -503,17 +446,10 @@ int main() {
     }
 
     {  // corrupt weapon block: truncating mid-weapon-entry is rejected, and
-       // the out-library is left completely unmutated (same discipline the
-       // existing armor truncation test above exercises, now for the v2
-       // weapon block).
         OutfitLibrary lib;
         lib.Create("Duelist");
         lib.At(0)->SetWeaponStyle(WeaponClass::Sword, StyleRefKey{ "Weapons.esp", 0x10A });
         auto bytes = Encode(lib);
-        // 26 bytes of tail (body + hand-overrides + hair + tint + style + dye)
-        // now follow the weapon block, so -3 lands inside the trailing v8 dye
-        // count, cutting it short. Either way the point stands: a
-        // truncated tail must be refused rather than half-read.
         bytes.resize(bytes.size() - 3);
 
         OutfitLibrary out;
@@ -528,9 +464,6 @@ int main() {
     }
 
     {  // forward tolerance: a weapon entry whose class byte is unknown to
-       // this build (>= kWeaponClassCount) is consumed and skipped, not
-       // fatal - the rest of the outfit still loads. Hand-built bytes,
-       // since Encode() would never emit an invalid class index itself.
         std::vector<std::byte> buf;
         PutLE32(buf, 1);                     // outfit count = 1
         PutLE32(buf, 1);                     // active = outfit 0
@@ -543,7 +476,7 @@ int main() {
         PutLE32(buf, 0);                     // armor slot count = 0
 
         PutLE32(buf, 2);                     // weapon entry count = 2
-        // entry 0: class byte == kWeaponClassCount - out of range, unknown
+        // entry 0: class byte == kWeaponClassCount, out of range, unknown
         buf.push_back(static_cast<std::byte>(kWeaponClassCount));
         buf.push_back(static_cast<std::byte>(SlotEntry::Kind::kStyle));
         PutLE32(buf, 1);                     // mod name length = 1
@@ -556,9 +489,6 @@ int main() {
         buf.push_back(std::byte{ 'Y' });
         PutLE32(buf, 7);                     // formID
 
-        // v3 body block, v4 hand-override count, v5 hair byte, v6 tint block -
-        // this buffer is decoded AS the current version, so it must carry every
-        // block that version defines.
         PutLE32(buf, 0);                     // empty preset name
         buf.push_back(std::byte{ 0 });       // ORefitMode::kDefault
         PutLE32(buf, 0);                     // no per-hand overrides (v4)
@@ -616,7 +546,7 @@ int main() {
     }
 
     {  // forward tolerance: a weapon entry with a valid class but an unknown
-       // KIND byte (> kHide) is consumed and skipped too - kinds may grow
+       // Kind byte (> kHide) is consumed and skipped too: kinds may grow
        // meanings in a future build just like classes may be appended.
         std::vector<std::byte> buf;
         PutLE32(buf, 1);                     // outfit count = 1
@@ -631,15 +561,11 @@ int main() {
         buf.push_back(std::byte{ 3 });
         PutStrV1(buf, "X");
         PutLE32(buf, 5);                     // formID
-        // entry 1: a valid Bow hide (hide entries still carry an empty mod +
-        // zero formID on the wire, same shape as the armor slot block)
         buf.push_back(static_cast<std::byte>(WeaponClass::Bow));
         buf.push_back(static_cast<std::byte>(SlotEntry::Kind::kHide));
         PutStrV1(buf, "");
         PutLE32(buf, 0);
 
-        // v3 body block, v4 hand-override count, v5 hair byte, v6 tint block -
-        // see the note in the preceding case.
         PutLE32(buf, 0);                     // empty preset name
         buf.push_back(std::byte{ 0 });       // ORefitMode::kDefault
         PutLE32(buf, 0);                     // no per-hand overrides (v4)
@@ -694,15 +620,6 @@ int main() {
     }
 
     {  // v6 is a pure suffix extension of v1: for an armor-only library with
-       // no body settings, the v6 bytes are exactly the v1 bytes with, after
-       // EACH outfit's slot block, a zero weapon-count u32 (v2) followed by an
-       // empty preset string (a zero u32 length) and a zero ORefit mode byte
-       // (v3), a zero hand-override count (v4), a zero hair byte (v5), and a
-       // disabled 4-byte hair-tint block (v6).
-       // Pins the wire layout itself, not just the round-trip behavior.
-       //
-       // This is what makes "old saves keep loading" a property of the FORMAT
-       // rather than a hope: every version's bytes are a prefix of the next.
         OutfitLibrary lib;
         lib.Create("Alpha");
         lib.At(0)->SetStyle(kBitBody, StyleRefKey{ "Armors.esp", 0x801 });
@@ -774,9 +691,6 @@ int main() {
     }
 
     {  // v3 round-trip: body settings survive Encode/Decode, and a v2-shaped
-       // record (the same bytes with the 5-byte body tail removed) still
-       // decodes - which is the actual guarantee a player upgrading from
-       // 0.2.1 depends on.
         OutfitLibrary lib;
         const int a = lib.Create("Gown");
         lib.At(a)->customBodyPresetId = "0123456789abcdef";
@@ -792,9 +706,6 @@ int main() {
             CHECK(out.At(0)->orefit == ORefitMode::kForceOff);
         }
 
-        // Same library with default body settings: remove the v6 hair-tint
-        // block, the v5 hair byte, the v4 count, then the 5-byte body block to
-        // obtain exactly a v2 writer's bytes.
         OutfitLibrary plain;
         plain.Create("Gown");
         plain.Activate(0);
@@ -828,10 +739,6 @@ int main() {
     }
 
     {  // v5 round trip carries the hair mode.
-        //
-        // NOTE: the plan called for a bare Outfit + lib.Add(o), but
-        // OutfitLibrary has no Add() - every other test in this file builds
-        // outfits via Create()+At(), so this follows that convention instead.
         OutfitLibrary lib;
         const int idx = lib.Create("Hooded");
         lib.At(idx)->hair = HairMode::kHide;
@@ -841,7 +748,7 @@ int main() {
         CHECK(Decode(bytes, kCodecVersion, back));
         CHECK(back.Count() == 1);
         // Guarded like every other At(0) use in this file: a null deref here
-        // would crash the whole suite instead of printing one FAIL line.
+        // would crash the whole suite instead of printing one fail line.
         auto* o0 = back.At(0);
         CHECK(o0 != nullptr);
         if (o0) {
@@ -850,32 +757,13 @@ int main() {
     }
 
     {  // A v4 record still decodes, and yields kAuto rather than garbage.
-        //
-        // ⚠ ASSUMPTION, VERIFY IT BEFORE TRUSTING THIS TEST: for a
-        // single-outfit library, Encode's tail is now [...hand-override
-        // count][hair byte (v5)][hair-tint block, 4 bytes (v6)][hair-style
-        // block, 8 bytes (v7)][empty dye block, a 4-byte zero count (v8)].
-        // Dropping the LAST 17 bytes removes the v8+v7+v6+v5 tail together,
-        // yielding a genuine v4 payload. READ Encode's tail before trusting this
-        // arithmetic again next time a version is appended - this test's own
-        // truncation count went stale exactly this way when v6 was added
-        // (it used to be a single bytes.pop_back(), correct only while the hair
-        // byte was the last thing Encode wrote). If anything is written after
-        // the per-outfit loop (an active-outfit index, a trailing count,
-        // anything), this truncation is WRONG and you must hand-build the v4
-        // bytes instead. Decode is expected to reject trailing garbage, which is
-        // exactly why a v6 payload cannot simply be decoded as v4 without
-        // dropping the newer tail first.
         OutfitLibrary lib;
         const int idx = lib.Create("Legacy");
         lib.At(idx)->hair = HairMode::kShow;  // deliberately set; v4 bytes cannot carry it
 
         auto bytes = Encode(lib);
         OutfitLibrary back;
-        // v11 custom ID(4) + v10 weapon dye(4) + v8 dye(4) + v7 style(8)
-        // + v6 tint(4) + v5 hair(1)
-        // to reach a genuine v4 shape.
-        bytes.resize(bytes.size() - 71);  // +8: v17 eye tint, v18 sclera; +1: v19 eye blend; +4: v22 head dye; +1: v23 push-up
+        bytes.resize(bytes.size() - 71);
         CHECK(Decode(bytes, 4, back));
         CHECK(back.Count() == 1);
         auto* o0 = back.At(0);
@@ -889,19 +777,6 @@ int main() {
        // into a value the render switch does not handle.
         OutfitLibrary lib;
         lib.Create("Corrupt");
-        // The v5 hair byte, 70 from the end: the v6 tint block (4 bytes), the
-        // v7 hair-style block (8), the v8 empty dye count (4), the v10 empty
-        // weapon dye count (4), the v11 custom ID (4), the v12 eye and brow
-        // refs (16), the v16 facial-hair ref (8), the v17 eye tint (4), the
-        // v18 sclera (4), the v19 eye blend (1), the v20 second eye (4), the
-        // v21 invented-slot count (4), the v22 head-part dye count (4) and the
-        // v23 push-up byte (1) now
-        // sit after it. Encode with kShow first so a pass cannot be the default
-        // value sneaking through.
-        //
-        // ⚠ This offset has to move with every appended field. At -5 it landed
-        // in the style block's length prefix instead, which made the whole
-        // decode fail rather than exercising the mode-byte fallback at all.
         lib.At(0)->hair = HairMode::kShow;
         auto bytes = Encode(lib);
         bytes[bytes.size() - 71] = std::byte{ 0x7F };
@@ -947,14 +822,7 @@ int main() {
         }
     }
 
-    {  // v20 round trip: the eye's SECOND colour survives, and the v19
-       // boundary holds.
-       //
-       // ⚠ THE BOUNDARY IS THE POINT. A v19 payload is the current encode
-       // minus its last four bytes, and it must decode with the second colour
-       // CLEARED rather than black: cleared means the eye takes one colour,
-       // which is what every outfit written before this meant, and a black
-       // second colour would paint half of every dyed iris black on load.
+    {  // v20 round trip: the eye's second colour survives, and the v19
         OutfitLibrary lib;
         const int     idx = lib.Create("TwoTone");
         CHECK(idx >= 0);
@@ -971,21 +839,20 @@ int main() {
             CHECK(o->eyeTint2.r == 200 && o->eyeTint2.g == 40 && o->eyeTint2.b == 90);
         }
 
-        bytes.resize(bytes.size() - 13);  // drop v23 push-up + v22 head dye + v21 slot count + v20 second eye: exactly v19 bytes
+        bytes.resize(bytes.size() - 13);
         OutfitLibrary v19;
         CHECK(Decode(bytes, 19u, v19));
         const auto* p = v19.At(0);
         CHECK(p != nullptr);
         if (p) {
-            CHECK(p->eyeTint.set);      // the v17 field still arrives
+            CHECK(p->eyeTint.set);
             CHECK(p->eyeTint.g == 176);
-            CHECK(!p->eyeTint2.set);    // and the v20 field defaults to cleared
+            CHECK(!p->eyeTint2.set);
             CHECK(p->eyeTint2.r == 0 && p->eyeTint2.g == 0 && p->eyeTint2.b == 0);
         }
     }
 
     {  // The second colour is part of the EYE's own diff term rather than a
-       // ninth refresh dimension, which is what keeps all six lists still.
         Outfit a;
         Outfit b   = a;
         b.eyeTint  = HairTint{ true, 10, 20, 30 };
@@ -993,17 +860,10 @@ int main() {
         c.eyeTint2 = HairTint{ true, 200, 40, 90 };
         CHECK(EyeTintDiffers(b, c));
         CHECK(!EyeTintDiffers(c, c));
-        // And it is not a slot edit, the same as the tints it sits beside.
         CHECK(ChangedSlotCount(b, c) == 0);
     }
 
-    {  // v19 round trip: the eye BLEND survives, and the v18 boundary holds.
-       //
-       // ⚠ THE BOUNDARY IS THE POINT, NOT THE ROUND TRIP. A v18 payload is the
-       // current encode minus its last byte, and it must decode with the blend
-       // at zero - which DEFERS, so the eye renders through the recolour every
-       // confirmed iris already renders through. A decode that landed a real
-       // blend on it would restyle every eye in every save on load.
+    {  // v19 round trip: the eye blend survives, and the v18 boundary holds.
         OutfitLibrary lib;
         const int     idx = lib.Create("EyeBlend");
         CHECK(idx >= 0);
@@ -1020,25 +880,19 @@ int main() {
             CHECK(OS::DyeBlend::ChoiceFromByte(o->eyeBlend) == OS::DyeBlend::Choice::kScreen);
         }
 
-        bytes.resize(bytes.size() - 14);  // drop v23 push-up + v22 head dye + v21 count + v20 second eye + v19 blend: exactly v18 bytes
+        bytes.resize(bytes.size() - 14);
         OutfitLibrary v18;
         CHECK(Decode(bytes, 18u, v18));
         const auto* p = v18.At(0);
         CHECK(p != nullptr);
         if (p) {
-            CHECK(p->eyeTint.set);   // the v17 field still arrives
+            CHECK(p->eyeTint.set);
             CHECK(p->eyeTint.g == 200);
             CHECK(OS::DyeBlend::ChoiceFromByte(p->eyeBlend) == OS::DyeBlend::Choice::kDefault);
         }
     }
 
-    {  // v19 round trip, the CHANNEL half: a per-dye blend survives, and the
-       // v18 boundary holds inside the channel rather than at the record's end.
-       //
-       // ⚠ FORGED THROUGH GetChannel DIRECTLY, the way v15's own boundary is.
-       // The byte is written INSIDE every channel, so a dyed library's v18
-       // bytes are not a prefix of its v19 bytes and this cannot be forged by
-       // truncating a whole record.
+    {  // v19 round trip, the channel half: a per-dye blend survives, and the
         DyeChannel wide{ true, 10, 20, 30 };
         wide.blend = static_cast<std::uint8_t>(OS::DyeBlend::Choice::kMultiply);
 
@@ -1050,7 +904,6 @@ int main() {
         CHECK(detail::GetChannel(r19, kCodecVersion, got19));
         CHECK(OS::DyeBlend::ChoiceFromByte(got19.blend) == OS::DyeBlend::Choice::kMultiply);
 
-        // The same bytes minus the trailing blend ARE a v18 channel.
         buf.resize(buf.size() - 1);
         detail::Reader r18{ buf };
         DyeChannel     got18;
@@ -1059,12 +912,7 @@ int main() {
         CHECK(OS::DyeBlend::ChoiceFromByte(got18.blend) == OS::DyeBlend::Choice::kDefault);
     }
 
-    {  // v25 round trip, the CHANNEL half: the per-piece "Metal starts" cut
-       // survives, and the v24 boundary holds inside the channel.
-       //
-       // ⚠ FORGED THROUGH GetChannel DIRECTLY, the way v19's is: the byte is
-       // written INSIDE every channel, so a dyed library's v24 bytes are not a
-       // prefix of its v25 bytes and no resize() of a whole record reaches it.
+    {  // v25 round trip, the channel half: the per-piece "Metal starts" cut
         DyeChannel tuned{ true, 10, 20, 30 };
         tuned.mode = 5;
         tuned.cut  = 51;
@@ -1078,8 +926,6 @@ int main() {
         CHECK(got25.cut == 51);
         CHECK(got25 == tuned);
 
-        // The same bytes minus the trailing cut ARE a v24 channel, and it
-        // decodes to 128: halfway, the one picture every v24 build drew.
         buf.resize(buf.size() - 1);
         detail::Reader r24{ buf };
         DyeChannel     got24;
@@ -1110,18 +956,18 @@ int main() {
             CHECK(o->scleraTint.b == 90);
         }
 
-        bytes.resize(bytes.size() - 18);  // drop v23 push-up + v22 head dye + v21 count + v20 + v19 + v18 sclera: exactly v17 bytes
+        bytes.resize(bytes.size() - 18);
         OutfitLibrary v17;
         CHECK(Decode(bytes, 17u, v17));
         const auto* p = v17.At(0);
         CHECK(p != nullptr);
         if (p) {
-            CHECK(p->eyeTint.set);       // the v17 field still arrives
-            CHECK(!p->scleraTint.set);   // and the v18 field defaults off
+            CHECK(p->eyeTint.set);
+            CHECK(!p->scleraTint.set);
         }
     }
 
-    {  // ⚠ THE LOAD-BEARING TEST. v5 bytes must still decode under v6 and land
+    {  // The load-bearing test. v5 bytes must still decode under v6 and land
        // on a disabled tint. If this ever fails, every save written by 0.4.0
        // loses its outfit library.
         OutfitLibrary lib;
@@ -1140,14 +986,12 @@ int main() {
         const auto* o = back.At(0);
         CHECK(o != nullptr);
         if (o) {
-            CHECK(o->hair == HairMode::kHide);   // the v5 field still arrives
-            CHECK(!o->hairTint.set);             // and the v6 field defaults off
+            CHECK(o->hair == HairMode::kHide);
+            CHECK(!o->hairTint.set);
         }
     }
 
     {  // NpcKey equality + NpcKeyHash usable in an unordered_map: same
-       // {modName, localFormID} compares equal and hashes to the same slot;
-       // either field differing makes distinct keys.
         NpcKey a{ "Skyrim.esm", 0x1A2B3 };
         NpcKey b{ "Skyrim.esm", 0x1A2B3 };
         NpcKey c{ "Skyrim.esm", 0x1A2B4 };
@@ -1349,12 +1193,7 @@ int main() {
         CHECK(out.find(NpcKey{ "stale.esp", 1 }) != out.end());
     }
 
-    {  // per-entry tolerance: a 3-entry outer stream where the MIDDLE entry's
-       // inner library is corrupt (hand-built to encode more than
-       // kMaxOutfits outfits, so OS::Decode rejects it) - that ENTRY is
-       // dropped, but the two good siblings still land and the call still
-       // returns true. The outer stream stays aligned purely because the
-       // corrupt entry's innerLen prefix told decode how far to skip.
+    {  // per-entry tolerance: a 3-entry outer stream where the middle entry's
         OutfitLibrary goodA;
         goodA.Create("Alpha");
         goodA.At(0)->SetStyle(kBitBody, StyleRefKey{ "Armors.esp", 0x801 });
@@ -1369,9 +1208,6 @@ int main() {
         PutLE32(corruptInner, static_cast<std::uint32_t>(kMaxOutfits) + 1);  // count > kMaxOutfits
         PutLE32(corruptInner, 0);                                           // active
 
-        // Every trailing per-entry field the CURRENT outer version defines: the
-        // v2 OBody pair and the v6 hair triple. 20 bytes with empty strings
-        // (4 + 4 + 4 + 4 + 4), and the drop path must consume all of them.
         const auto appendEntryTail = [](std::vector<std::byte>& a_out) {
             PutLE32(a_out, 0);   // v2 obodyBaselineCaptured = false
             PutStrV1(a_out, "");  // v2 obodyBaseline
@@ -1474,9 +1310,6 @@ int main() {
     }
 
     {  // NPCO v6 round trip: a follower's captured pre-Fitting-Room hair colour
-       // survives the outer codec as a {captured, plugin, local form ID} triple.
-       // Deliberately paired with a captured OBody baseline, since the two sit
-       // adjacent on the wire and a field-order slip would swap them.
         NpcAssignmentMap map;
         NpcRecord        rec;
         CHECK(rec.library.Create("Follower look") == 0);
@@ -1504,8 +1337,6 @@ int main() {
     }
 
     {  // An UNcaptured hair baseline round trips as uncaptured. The flag is the
-       // only thing that distinguishes it from a capture of nothing, which is
-       // why it is on the wire at all rather than inferred from an empty name.
         NpcAssignmentMap map;
         NpcRecord        rec;
         CHECK(rec.library.Create("Untouched") == 0);
@@ -1522,25 +1353,12 @@ int main() {
         }
     }
 
-    {  // ⚠ THE REGRESSION THAT NEARLY SHIPPED. Every historical innerVersion
-       // branch must be a FROZEN literal, so that bumping LIBR does not
-       // re-point an already-saved NPCO record at a wire shape it was never
-       // written in. A v3 record holds LIBR v4 bytes forever.
-       //
-       // (The current-version pin that used to sit here moved into the mapping
-       // block below, which asserts the WHOLE mapping rather than one constant.
-       // It was guarding the wrong constant anyway: this block's truncation
-       // arithmetic tracks kCodecVersion, not kNpcRecordVersion.)
+    {  // Every historical innerVersion branch must be a frozen literal,
         NpcAssignmentMap map;
         NpcRecord        rec;
         CHECK(rec.library.Create("Saved under v3") == 0);
         map[NpcKey{ "Old.esp", 0x123 }] = rec;
 
-        // Current encode writes LIBR v11 inner bytes. Drop the trailing custom
-        // body ID (4), weapon
-        // dye count (4), dye count (4), style block (8), tint block (4) and
-        // hair byte (1) to make genuine v4-shaped inner bytes, then wrap them
-        // the way a v3 record on disk would look.
         auto inner = Encode(rec.library);
         inner.resize(inner.size() - 71);  // +8: v17 eye tint, v18 sclera; +1: v19 eye blend; +4: v22 head dye
 
@@ -1559,127 +1377,41 @@ int main() {
         const auto it = back.find(NpcKey{ "Old.esp", 0x123 });
         CHECK(it != back.end());
         if (it != back.end()) {
-            // The library SURVIVED. Before the fix it was silently dropped and
-            // the load still reported success with a smaller count.
             CHECK(it->second.library.Count() == 1);
         }
     }
 
-    {  // ⚠ THE 1e49d57 REGRESSION TEST, extended to the LIBR v6 bump. An NPCO
-       // record written at v4 embeds LIBR v5. Decoding it after LIBR moved to v6
-       // must still read the inner payload as v5, or the follower's library is
-       // dropped and the load reports success with a smaller count.
-       //
-       // Pinned by CONSTRUCTION, not by literal: assert the whole historical
-       // mapping so a future bump cannot quietly re-point one of these.
+    {  // The 1e49d57 regression test, extended to the LIBR v6 bump. An NPCO
         CHECK(NpcoInnerLibrVersion(1) == 2u);
         CHECK(NpcoInnerLibrVersion(2) == 3u);
         CHECK(NpcoInnerLibrVersion(3) == 4u);
-        CHECK(NpcoInnerLibrVersion(4) == 5u);   // frozen the moment v5 shipped
-        CHECK(NpcoInnerLibrVersion(5) == 6u);   // frozen the moment v6 shipped
-        CHECK(NpcoInnerLibrVersion(6) == 6u);   // frozen the moment v7 shipped
-        CHECK(NpcoInnerLibrVersion(7) == 7u);   // frozen the moment v8 shipped
-        // The branch THIS bump freezes. Without it the default arm answers 9
-        // for NPCO v8 records that actually embed LIBR v8 bytes, and every
-        // follower library written by a v8 build decodes at the wrong version,
-        // fails on the missing per-slot channel count, and is dropped.
-        CHECK(NpcoInnerLibrVersion(8) == 8u);   // frozen the moment v9 shipped
-        // The branch THIS bump freezes. Without it the default arm answers 10
-        // for NPCO v9 records that actually embed LIBR v9 bytes, so every
-        // follower library written by a v9 build decodes at the wrong version,
-        // runs off the end looking for a weapon dye block that was never
-        // written, and is dropped.
-        CHECK(NpcoInnerLibrVersion(9) == 9u);   // frozen the moment v10 shipped
-        CHECK(NpcoInnerLibrVersion(10) == 10u); // frozen the moment v11 shipped
-        // The branch THIS bump freezes. Without it the default arm answers 12
-        // for NPCO v11 records that actually embed LIBR v11 bytes, so every
-        // follower library written by a v11 build decodes at the wrong version,
-        // runs off the end looking for eye and brow references that were never
-        // written, and is dropped.
-        CHECK(NpcoInnerLibrVersion(11) == 11u); // frozen the moment v12 shipped
-        // The branch THIS bump freezes. Without it the default arm answers 13
-        // for NPCO v12 records that actually embed LIBR v12 bytes, so every
-        // follower library written by a v12 build decodes at the wrong version,
-        // runs off the end looking for a per-channel strength byte that was
-        // never written, and is dropped.
-        CHECK(NpcoInnerLibrVersion(12) == 12u); // frozen the moment v13 shipped
-        // The branch THIS bump freezes. Without it the default arm answers 14
-        // for NPCO v13 records that actually embed LIBR v13 bytes, so every
-        // follower library written by a v13 build decodes at the wrong version,
-        // runs off the end of each dye channel looking for a mode and a second
-        // stop that were never written, and is dropped.
-        CHECK(NpcoInnerLibrVersion(13) == 13u); // frozen the moment v14 shipped
-        // The branch THIS bump freezes. v14 held the top spot for one day and
-        // never left the dev machine, but that machine's own saves carry it,
-        // and the default arm would answer 15 for records that stop before the
-        // flake and finish bytes.
-        CHECK(NpcoInnerLibrVersion(14) == 14u); // frozen the moment v15 shipped
-        // The branch THIS bump freezes (OS-196, facial hair). v15 is what the
-        // 2026-08-09 texture-swap builds wrote and the dev machine's saves
-        // carry it; the default arm would answer 16 for records that stop
-        // before the facial-hair pair, so every follower library written by a
-        // v15 build would run off the end of its last outfit and be dropped.
-        CHECK(NpcoInnerLibrVersion(15) == 15u); // frozen the moment v16 shipped
-        // ⚠ FROZEN TO 17, NOT 16, AND IT IS A TRIAGE. The LIBR v17 bump forgot
-        // the outer constant entirely, so NPCO v16 records embed LIBR v16 from
-        // the facial-hair build and LIBR v17 from the eye-colour build, and no
-        // single freeze can serve both. 17 is the meaning of the saves being
-        // played; the older build's inner libraries read as truncated and are
-        // skipped, which is what has silently happened since the constant
-        // moved. NpcAssignments.h carries the whole story; NPCO v17 does not
-        // exist for the same reason.
+        CHECK(NpcoInnerLibrVersion(4) == 5u);
+        CHECK(NpcoInnerLibrVersion(5) == 6u);
+        CHECK(NpcoInnerLibrVersion(6) == 6u);
+        CHECK(NpcoInnerLibrVersion(7) == 7u);
+        CHECK(NpcoInnerLibrVersion(8) == 8u);
+        CHECK(NpcoInnerLibrVersion(9) == 9u);
+        CHECK(NpcoInnerLibrVersion(10) == 10u);
+        CHECK(NpcoInnerLibrVersion(11) == 11u);
+        CHECK(NpcoInnerLibrVersion(12) == 12u);
+        CHECK(NpcoInnerLibrVersion(13) == 13u);
+        CHECK(NpcoInnerLibrVersion(14) == 14u);
+        CHECK(NpcoInnerLibrVersion(15) == 15u);
         CHECK(NpcoInnerLibrVersion(16) == 17u);
-        // The branch THIS bump freezes. NPCO v18 held the top spot for one day
-        // and the dev machine's 2026-08-13 saves carry it; without the freeze
-        // the default arm answers 19 for records that stop before the blend
-        // byte, so every channel of every follower library written by a v18
-        // build runs off its own end and the whole record is dropped.
         CHECK(NpcoInnerLibrVersion(18) == 18u);
-        // The branch THIS bump freezes. NPCO v19 held the top spot for part of
-        // one afternoon; without the freeze the default arm answers 20 for
-        // records that stop before the second eye colour, and every follower
-        // library written by a v19 build runs off the end of its last outfit
-        // and is dropped.
         CHECK(NpcoInnerLibrVersion(19) == 19u);
         CHECK(NpcoInnerLibrVersion(20) == 20u);
-        // The branch THIS bump freezes. NPCO v21 is what the 2026-08-16 and
-        // 2026-08-17 appearance-stint builds write, and those saves are on the
-        // dev rig. Without the freeze the default arm answers 22 for records
-        // that stop before the head-part dyes, so every follower library in them
-        // runs off the end of its last outfit and is dropped.
         CHECK(NpcoInnerLibrVersion(21) == 21u);
-        // The branch THIS bump freezes. NPCO v22 is what the 2026-08-26 face and
-        // dye stint builds write, and those saves are on the dev rig. Without the
-        // freeze the default arm answers 23 for records that stop before the
-        // push-up byte, so every follower library written by a v22 build runs off
-        // the end of its last outfit and is dropped.
         CHECK(NpcoInnerLibrVersion(22) == 22u);
-        // The branch THIS bump freezes. NPCO v23 is what the 2026-08-27 and
-        // 2026-08-28 builds write, including the 1.1.1 zips the playtesters
-        // already have. Without the freeze the default arm answers 24 for
-        // records that stop before the armour dye block grew its garment key,
-        // so every follower library written by a v23 build runs off the end of
-        // its last outfit and is dropped.
         CHECK(NpcoInnerLibrVersion(23) == 23u);
-        // The branch THIS bump freezes. NPCO v24 is what 1.1.8 writes, the
-        // version LIVE ON NEXUS, so every player's save carries it. Without
-        // the freeze the default arm answers 25 for records whose dye channels
-        // stop before the cut byte, so every dyed follower library in them
-        // runs off the end of a channel and is dropped.
         CHECK(NpcoInnerLibrVersion(24) == 24u);
-        // ⚠ This trailing pair proves NOTHING about the freeze: it passes for
-        // any two constants, by construction of the default arm. It is here to
-        // catch a bump that forgets to move BOTH, not to stand in for the
-        // frozen literals above it.
         CHECK(NpcoInnerLibrVersion(kNpcRecordVersion) == kCodecVersion);
 
-        // And the current version is genuinely new, so the line above is not
-        // accidentally comparing a version against itself.
         CHECK(kNpcRecordVersion == 25u);
         CHECK(kCodecVersion == 25u);
     }
 
-    {  // ⚠ THE OUTGOING NPCO v22, END TO END, step 3 of the four the bump note
+    {  // The outgoing NPCO v22, end to end, step 3 of the four the bump note
        // lists. A v22 outer embeds LIBR v22 bytes, so the forge is the current
        // encode with only the v23 push-up byte dropped.
         OutfitLibrary lib;
@@ -1708,15 +1440,7 @@ int main() {
         CHECK(map.size() == 1);
     }
 
-    {  // ⚠ THE OUTGOING NPCO v23, END TO END, step 3 of the four the bump note
-       // lists.
-       //
-       // ⚠ ZERO BYTES ARE DROPPED, AND THAT IS NOT AN OVERSIGHT. Every other
-       // forge here trims an appended field, because every other bump appended
-       // one. v24 did not: it widened an ENTRY INSIDE the armour dye block. A
-       // library that dyes nothing writes a dye count of zero and no entries at
-       // all, so its v24 bytes ARE its v23 bytes, exactly. The migration itself
-       // is the test below this one, which is where a dye actually appears.
+    {  // The outgoing NPCO v23, end to end, step 3 of the four the bump note
         OutfitLibrary lib;
         CHECK(lib.Create("StillReadableAtNpco23") >= 0);
         auto bytes = Encode(lib);
@@ -1743,13 +1467,7 @@ int main() {
         CHECK(map.size() == 1);
     }
 
-    {  // ⚠⚠ THE OUTGOING NPCO v24, END TO END, step 3 of the four the bump note
-       // lists, and THE LAYOUT 1.1.8 WRITES: v24 is the version live on Nexus,
-       // so every player's save carries it. v25 appends one byte INSIDE every
-       // dye channel (the per-piece "Metal starts" cut), so a dyed v24 record
-       // is not a prefix of its v25 encode and Encode() cannot forge it. Hand
-       // built on the v23 forge above plus the garment key v24 put in the
-       // entry, with the twenty-four byte channel v24 wrote.
+    {  // The outgoing NPCO v24, end to end, step 3 of the four the bump note
         const auto putChannel24 = [](std::vector<std::byte>& a_out, bool a_set,
                                      std::uint8_t a_r, std::uint8_t a_g,
                                      std::uint8_t a_b, std::uint8_t a_mode) {
@@ -1769,7 +1487,7 @@ int main() {
                 a_out.push_back(std::byte{ 128 });  // gloss
             }
             a_out.push_back(std::byte{ 0 });      // blend: defer (v19)
-            // and STOPS: no cut (v25)
+            // and stops: no cut (v25)
         };
 
         std::vector<std::byte> buf;
@@ -1793,7 +1511,7 @@ int main() {
         PutLE32(buf, 0);                     // hairStyle modName (v7)
         PutLE32(buf, 0);                     // hairStyle localFormID (v7)
 
-        PutLE32(buf, 1);                     // ONE dye entry
+        PutLE32(buf, 1);                     // One dye entry
         PutLE32(buf, 2);                     // on bit 2
         PutStrV1(buf, "Armors.esp");         // and its garment: this is v24
         PutLE32(buf, 0x800);
@@ -1830,8 +1548,6 @@ int main() {
         const auto* o = back.At(0);
         CHECK(o != nullptr);
         if (o) {
-            // The dye lands on its garment with the cut at 128: halfway, the
-            // one picture every v24 build drew.
             CHECK(o->DyeFor(2).channels[0].set);
             CHECK(o->DyeFor(2).channels[0].r == 10);
             CHECK(o->DyeFor(2).channels[0].mode == 5);
@@ -1863,12 +1579,7 @@ int main() {
         }
     }
 
-    {  // ⚠⚠ THE v23 MIGRATION: A SLOT COLOUR BECOMES THAT PIECE'S COLOUR.
-       // A v23 dye entry names only a bit. The armour SLOT block is decoded
-       // before the dye block, so by the time the entry arrives the outfit
-       // already knows what is in that bit, and SetDye keys the colour to it.
-       // This is the whole reason the format change needed no migration pass:
-       // the ordering does it. Hand-forged, because Encode() cannot emit v23.
+    {  // The v23 migration: a slot colour becomes that piece's colour.
         const auto putChannel = [](std::vector<std::byte>& a_out, bool a_set,
                                    std::uint8_t a_r, std::uint8_t a_g,
                                    std::uint8_t a_b) {
@@ -1910,8 +1621,8 @@ int main() {
         PutLE32(buf, 0);                     // hairStyle modName (v7)
         PutLE32(buf, 0);                     // hairStyle localFormID (v7)
 
-        PutLE32(buf, 1);                     // ONE dye entry
-        PutLE32(buf, 2);                     // on bit 2, and NO garment: this is v23
+        PutLE32(buf, 1);                     // one dye entry
+        PutLE32(buf, 2);                     // on bit 2, no garment: v23
         PutLE32(buf, static_cast<std::uint32_t>(kDyeChannelCount));
         putChannel(buf, true, 10, 20, 30);
         for (std::size_t c = 1; c < kDyeChannelCount; ++c) {
@@ -1945,9 +1656,6 @@ int main() {
         const auto* o = back.At(0);
         CHECK(o != nullptr);
         if (o) {
-            // The colour landed, and it landed ON THE GARMENT rather than on the
-            // bit: swap the piece and it is gone, put the piece back and it
-            // returns. A v23 build could not have told those two apart.
             CHECK(o->DyeFor(2).channels[0].set);
             CHECK(o->DyeFor(2).channels[0].r == 10);
 
@@ -1959,7 +1667,7 @@ int main() {
         }
     }
 
-    {  // ⚠ THE OUTGOING NPCO v19, END TO END, step 3 of the four the bump note
+    {  // The outgoing NPCO v19, end to end, step 3 of the four the bump note
        // lists. A v19 outer embeds LIBR v19 bytes, so the forge is the current
        // encode with only the v20 second eye colour dropped.
         OutfitLibrary lib;
@@ -1988,15 +1696,11 @@ int main() {
         CHECK(map.size() == 1);
     }
 
-    {  // ⚠ THE OUTGOING NPCO v18, END TO END, which is step 3 of the four the
-       // bump note lists. The mapping assertions above check a pure function,
-       // and that pure function read perfectly fine on both occasions this bug
-       // reached a build. A v18 outer embeds LIBR v18 bytes, so the forge is
-       // the current encode with only the v19 eye blend dropped.
+    {  // The outgoing NPCO v18, end to end, which is step 3 of the four the
         OutfitLibrary lib;
         CHECK(lib.Create("StillReadableAtNpco18") >= 0);
         auto bytes = Encode(lib);
-        bytes.resize(bytes.size() - 14);  // drop v22 head dye + v21 count + v20 second eye + v19 blend: LIBR v18 bytes
+        bytes.resize(bytes.size() - 14);
 
         OutfitLibrary back;
         CHECK(Decode(bytes, 18u, back));  // LIBR v18, the outgoing inner version
@@ -2019,11 +1723,7 @@ int main() {
         CHECK(map.size() == 1);
     }
 
-    {  // ⚠ THE OUTGOING NPCO v16, END TO END. A v16 outer embeds LIBR v17
-       // bytes (the eye-colour build wrote exactly this shape), so the forge is
-       // the current encode with only the v18 sclera dropped. If the freeze
-       // above ever regresses to the default arm, the inner decode runs off
-       // the end looking for a sclera nobody wrote and this drops the record.
+    {  // The outgoing NPCO v16, end to end. A v16 outer embeds LIBR v17
         OutfitLibrary lib;
         CHECK(lib.Create("StillReadableAtNpco16") >= 0);
         auto bytes = Encode(lib);
@@ -2050,22 +1750,11 @@ int main() {
         CHECK(map.size() == 1);
     }
 
-    {  // ⚠ THE OUTGOING VERSION MUST STILL BE ACCEPTED, AND THIS IS A SECOND
-       // WAY TO LOSE IT THAT THE FREEZE ABOVE DOES NOT COVER. Both decoders
-       // gate on an explicit list that ends with the CURRENT-version constant
-       // rather than a literal, so the moment that constant moves, the version
-       // it used to name falls out of the list entirely. The freeze decides
-       // which inner version a v12 outer embeds; this decides whether a v12
-       // record is read at all. Getting the freeze right and this wrong loses
-       // strictly more data, because it refuses the whole record rather than
-       // one entry.
-       //
-       // Not a hypothetical: the accepted lists carry literals 1 through 11 and
-       // nothing else, so every earlier bump had to add exactly this line.
+    {  // The outgoing version must still be accepted, and this is a second
         OutfitLibrary lib;
         CHECK(lib.Create("StillReadable") >= 0);
         auto bytes = Encode(lib);
-        bytes.resize(bytes.size() - 22);   // drop v22 head dye + v21 count + v20 + v19 blend + v18 sclera + v17 eye tint
+        bytes.resize(bytes.size() - 22);
         bytes.resize(bytes.size() - 8);  // v16 appends facial hair; this predates it
 
         OutfitLibrary back;
@@ -2087,16 +1776,11 @@ int main() {
         CHECK(DecodeNpcAssignments(outer, 12u, map));  // NPCO v12, outgoing outer
     }
 
-    {  // ⚠ AND THE SAME THING FOR THE v14 BUMP, WHICH IS THE ONE THAT WOULD
-       // HAVE HURT MOST. v13 is the version the shipped 0.4.0 playtest build
-       // writes, so a v14 decoder that dropped 13 out of its accepted list
-       // would refuse the whole 'LIBR' record of every save made on that build:
-       // the entire outfit library and every NPC assignment, not one entry.
-       // That is the exact loss the handoff for this feature opens with.
+    {  // And the same thing for the v14 bump, which is the one that would
         OutfitLibrary lib;
         CHECK(lib.Create("StillReadableAtV13") >= 0);
         auto bytes = Encode(lib);
-        bytes.resize(bytes.size() - 22);   // drop v22 head dye + v21 count + v20 + v19 blend + v18 sclera + v17 eye tint
+        bytes.resize(bytes.size() - 22);
         bytes.resize(bytes.size() - 8);  // v16 appends facial hair; this predates it
 
         OutfitLibrary back;
@@ -2120,14 +1804,11 @@ int main() {
         CHECK(map.size() == 1);
     }
 
-    {  // ⚠ AND v14, THE ONE-DAY VERSION. It never shipped anywhere, but the dev
-       // machine's own field-session saves from 2026-08-08 carry it, and both
-       // accepted lists end with the current-version constant, so 14 fell out
-       // of them the moment that constant moved to 15.
+    {
         OutfitLibrary lib;
         CHECK(lib.Create("StillReadableAtV14") >= 0);
         auto bytes = Encode(lib);
-        bytes.resize(bytes.size() - 22);   // drop v22 head dye + v21 count + v20 + v19 blend + v18 sclera + v17 eye tint
+        bytes.resize(bytes.size() - 22);
         bytes.resize(bytes.size() - 8);  // v16 appends facial hair; this predates it
 
         OutfitLibrary back;
@@ -2152,10 +1833,6 @@ int main() {
     }
 
     {  // Facial hair survives a round trip at v16, beside the eye and brow
-       // refs it was appended behind, and an outfit that names none decodes to
-       // an empty reference rather than to whatever the neighbouring field
-       // held. Both halves matter: the pair is written unconditionally, so a
-       // misordered read would swap a beard for a brow rather than lose it.
         OutfitLibrary lib;
         const int     idx = lib.Create("Bearded");
         CHECK(idx >= 0);
@@ -2181,16 +1858,11 @@ int main() {
         }
     }
 
-    {  // ⚠ AND v15, THE VERSION THIS BUMP MAKES OUTGOING (OS-196, facial hair).
-       // v15 is what the 2026-08-09 texture-swap builds wrote and what the dev
-       // machine's saves carry, so it has to stay in both accepted lists and
-       // its inner version has to stay frozen at LIBR 15. The pure mapping
-       // assertions above cannot catch a miss here: this bug reached a build
-       // TWICE while NpcoInnerLibrVersion read perfectly fine.
+    {  // And v15, the version this bump makes outgoing (facial hair).
         OutfitLibrary lib;
         CHECK(lib.Create("StillReadableAtV15") >= 0);
         auto bytes = Encode(lib);
-        bytes.resize(bytes.size() - 22);   // drop v22 head dye + v21 count + v20 + v19 blend + v18 sclera + v17 eye tint
+        bytes.resize(bytes.size() - 22);
         bytes.resize(bytes.size() - 8);  // v16 appends facial hair; v15 stops before it
 
         OutfitLibrary back;
@@ -2227,7 +1899,7 @@ int main() {
         }
     }
 
-    {  // END TO END, THE v11 BOUNDARY. NPCO v10 embeds LIBR v10 and must
+    {  // End to end, the v11 boundary. NPCO v10 embeds LIBR v10 and must
        // remain readable after LIBR v11 appends the stable custom-body ID.
         OutfitLibrary inner;
         const int idx = inner.Create("FromNpcoV10");
@@ -2237,10 +1909,10 @@ int main() {
         }
         auto innerBytes = Encode(inner);
         CHECK(innerBytes.size() > 20);
-        // Encode writes the CURRENT version, so getting back to v10 bytes means
+        // Encode writes the current version, so getting back to v10 bytes means
         // stripping every suffix appended since, newest first.
         innerBytes.resize(innerBytes.size() - 8);   // strip v16 facial hair
-        innerBytes.resize(innerBytes.size() - 22);   // drop v22 head dye + v21 count + v20 + v19 blend + v18 sclera + v17 eye tint
+        innerBytes.resize(innerBytes.size() - 22);
         innerBytes.resize(innerBytes.size() - 16);  // strip v12 eyes + brows
         innerBytes.resize(innerBytes.size() - 4);   // strip v11 empty custom ID
 
@@ -2273,14 +1945,7 @@ int main() {
         }
     }
 
-    {  // END TO END, THE v12 BOUNDARY. NPCO v11 embeds LIBR v11 and must stay
-       // readable now that LIBR v12 appends eye and brow references.
-       //
-       // ⚠ THE THIRD OF THE THREE THINGS NpcAssignments.h DEMANDS ON A BUMP, and
-       // its note says why a mapping assertion is not a substitute: that checks
-       // a pure function, and the bug it is guarding against reached a build
-       // twice while the pure function read perfectly fine. This forges the
-       // actual bytes.
+    {  // End to end, the v12 boundary. NPCO v11 embeds LIBR v11 and must stay
         OutfitLibrary inner;
         const int     idx = inner.Create("FromNpcoV11");
         CHECK(idx >= 0);
@@ -2292,7 +1957,7 @@ int main() {
         auto innerBytes = Encode(inner);
         CHECK(innerBytes.size() > 16);
         innerBytes.resize(innerBytes.size() - 8);   // strip v16 facial hair
-        innerBytes.resize(innerBytes.size() - 22);   // drop v22 head dye + v21 count + v20 + v19 blend + v18 sclera + v17 eye tint
+        innerBytes.resize(innerBytes.size() - 22);
         innerBytes.resize(innerBytes.size() - 16);  // back to exactly v11 bytes
 
         std::vector<std::byte> outer;
@@ -2328,23 +1993,7 @@ int main() {
         }
     }
 
-    {  // END TO END, THE v13 BOUNDARY. NPCO v12 embeds LIBR v12 and must stay
-       // readable now that LIBR v13 writes a strength byte per dye channel.
-       //
-       // ⚠ THE THIRD OF THE THREE THINGS NpcAssignments.h DEMANDS ON A BUMP.
-       // The mapping assertion above checks a pure function, and this bug
-       // reached a build twice while that pure function read perfectly fine.
-       //
-       // ⚠ THE FIXTURE IS DELIBERATELY UNDYED, AND THAT IS WHAT MAKES THE FORGE
-       // EXACT. Every boundary test above this one truncates trailing bytes to
-       // walk an encoding back a version. That cannot work here, because the
-       // strength byte is written INSIDE each channel rather than appended at
-       // the end, so a dyed library's v13 bytes are interleaved with its v12
-       // ones and no suffix can be cut off. With no dye stored, PutChannel is
-       // never reached at all (the armour walk skips slots failing dye.Any()
-       // and ForEachWeaponDye visits only stored weapon dyes), so this
-       // library's v13 encoding IS its v12 encoding, byte for byte, and the
-       // forge needs no truncation.
+    {  // End to end, the v13 boundary. NPCO v12 embeds LIBR v12 and must stay
         OutfitLibrary inner;
         const int     idx = inner.Create("FromNpcoV12");
         CHECK(idx >= 0);
@@ -2354,7 +2003,7 @@ int main() {
             o->hairStyle          = StyleRefKey{ "Hair.esp", 0x99u };
         }
         auto innerBytes = Encode(inner);
-        innerBytes.resize(innerBytes.size() - 22);   // drop v22 head dye + v21 count + v20 + v19 blend + v18 sclera + v17 eye tint
+        innerBytes.resize(innerBytes.size() - 22);
         innerBytes.resize(innerBytes.size() - 8);  // v16 appends facial hair; this inner predates it
         CHECK(innerBytes.size() > 16);
 
@@ -2387,23 +2036,7 @@ int main() {
         }
     }
 
-    {  // END TO END, THE v14 BOUNDARY. NPCO v13 embeds LIBR v13 and must stay
-       // readable now that LIBR v14 writes a mode and a second stop per dye
-       // channel.
-       //
-       // ⚠ THE THIRD OF THE THINGS NpcAssignments.h DEMANDS ON A BUMP, and the
-       // one the two previous regressions needed: the mapping assertion above
-       // checks a pure function, and that function read perfectly fine both
-       // times this bug reached a build.
-       //
-       // ⚠ THE FIXTURE IS UNDYED FOR THE SAME REASON THE v13 ONE IS, and the
-       // reason got stronger rather than weaker. v14 also writes INSIDE each
-       // channel rather than appending at the end, so a dyed library's v13 bytes
-       // are interleaved with its v14 ones and no suffix can be cut off. With no
-       // dye stored, PutChannel is never reached, so this library's v14 encoding
-       // IS its v13 encoding byte for byte and the forge needs no truncation.
-       // What the interleaved half costs in coverage is paid back by the direct
-       // GetChannel boundary test above, which is the exact unit the gate is in.
+    {  // End to end, the v14 boundary. NPCO v13 embeds LIBR v13 and must stay
         OutfitLibrary inner;
         const int     idx = inner.Create("FromNpcoV13");
         CHECK(idx >= 0);
@@ -2414,7 +2047,7 @@ int main() {
             o->eyes               = StyleRefKey{ "Eyes.esp", 0x55u };
         }
         auto innerBytes = Encode(inner);
-        innerBytes.resize(innerBytes.size() - 22);   // drop v22 head dye + v21 count + v20 + v19 blend + v18 sclera + v17 eye tint
+        innerBytes.resize(innerBytes.size() - 22);
         innerBytes.resize(innerBytes.size() - 8);  // v16 appends facial hair; this inner predates it
         CHECK(innerBytes.size() > 16);
 
@@ -2448,9 +2081,7 @@ int main() {
         }
     }
 
-    {  // END TO END, THE v15 BOUNDARY. NPCO v14 embeds LIBR v14 and must stay
-       // readable now that LIBR v15 writes flake and finish bytes per channel.
-       // Undyed forge for the same interleaving reason as the v13 and v14 ones.
+    {  // End to end, the v15 boundary. NPCO v14 embeds LIBR v14 and must stay
         OutfitLibrary inner;
         const int     idx = inner.Create("FromNpcoV14");
         CHECK(idx >= 0);
@@ -2458,7 +2089,7 @@ int main() {
             inner.At(static_cast<std::size_t>(idx))->customBodyPresetId = "custom-v14";
         }
         auto innerBytes = Encode(inner);
-        innerBytes.resize(innerBytes.size() - 22);   // drop v22 head dye + v21 count + v20 + v19 blend + v18 sclera + v17 eye tint
+        innerBytes.resize(innerBytes.size() - 22);
         innerBytes.resize(innerBytes.size() - 8);  // v16 appends facial hair; this inner predates it
 
         std::vector<std::byte> outer;
@@ -2489,10 +2120,6 @@ int main() {
     }
 
     {  // A two-stop channel survives a full library round trip at v14, on
-       // armour and on a weapon, which is the pair PutChannel's two callers are.
-       // The direct round trip above pins the bytes; this pins that BOTH blocks
-       // reach the widened function, which is the whole reason the per-channel
-       // bytes were moved into it.
         OutfitLibrary lib;
         const int     idx = lib.Create("TwoStop");
         CHECK(idx >= 0);
@@ -2561,20 +2188,7 @@ int main() {
         }
     }
 
-    {  // ⚠ AND A v12 CHANNEL COMES BACK AT FULL STRENGTH, which is the half of
-       // the default that actually matters. 255 on the struct makes an older
-       // record READABLE; this pins that it is also CORRECT, because a channel
-       // written before the byte existed was painted at full force and full
-       // force is what it has to decode to. A default of 0 would read without
-       // any error at all and repaint every saved dye in every save to grey.
-       //
-       // ⚠ TESTED ON GetChannel DIRECTLY RATHER THAN THROUGH A LIBRARY, and
-       // that is forced rather than preferred. Every other old-version case in
-       // this file forges its fixture by encoding at the current version and
-       // truncating, which works only while a version APPENDS. This one writes
-       // INSIDE each channel, so a dyed library's v12 bytes are not a prefix of
-       // its v13 bytes and no amount of truncation produces them. GetChannel is
-       // the exact unit the version gate lives in, so it is what gets pinned.
+    {  // And a v12 channel comes back at full strength, which is the half of
         const std::byte v12[]{ std::byte{ 1 }, std::byte{ 200 }, std::byte{ 40 },
                                std::byte{ 40 } };
         detail::Reader r12{ std::span<const std::byte>{ v12 } };
@@ -2599,13 +2213,7 @@ int main() {
         CHECK(!detail::GetChannel(rShort, 13u, outShort));
     }
 
-    {  // v15 ROUND TRIP: a channel carrying everything a channel can carry
-       // survives encode and decode.
-       //
-       // ⚠ COMPARED WITH operator==, WHICH IS DEFAULTED AND THEREFORE SEES EVERY
-       // MEMBER. That is what makes this catch a widening that writes twelve of
-       // the thirteen new bytes: a hand-written field-by-field comparison would
-       // only check the fields somebody remembered to list.
+    {  // v15 round trip: a channel carrying everything a channel can carry
         DyeChannel in{};
         in.set      = true;
         in.r        = 0x8F;
@@ -2641,10 +2249,7 @@ int main() {
         CHECK(rd.pos == bytes.size());
     }
 
-    {  // ⚠ THE LITERAL 14, NEVER kCodecVersion - 1, same rule as the 13 below.
-       // A v14 channel's bytes end at b2. It must decode with flake 0 and both
-       // finish blocks at their defaults, and it must consume exactly its own
-       // ten bytes.
+    {  // The literal 14, never kCodecVersion - 1, same rule as the 13 below.
         const std::byte v14[]{ std::byte{ 1 },    std::byte{ 0x8F }, std::byte{ 0xA7 },
                                std::byte{ 0xC4 }, std::byte{ 200 },  std::byte{ 2 },
                                std::byte{ 1 },    std::byte{ 0xC9 }, std::byte{ 0xA0 },
@@ -2666,18 +2271,7 @@ int main() {
         CHECK(!detail::GetChannel(rShort15, 15u, outShort15));
     }
 
-    {  // ⚠ THE LITERAL 13, NEVER kCodecVersion - 1. PersistenceCodec.h keeps
-       // historical versions as literals and only the current one as the
-       // constant, so a test written against the constant tracks it forward and
-       // silently stops testing the boundary it was written for.
-       //
-       // A v13 channel's bytes are set, r, g, b, strength and nothing else. It
-       // must decode to a FLAT channel: mode 0, no second stop. Anything else
-       // repaints every existing save, and the reading that matters is not
-       // "readable" but "correct": a channel written before these bytes existed
-       // WAS a single flat colour, so flat is what it has to come back as.
-       // Garbage in mode would turn every dye in every save into a ramp between
-       // its colour and black.
+    {  // The literal 13, never kCodecVersion - 1. PersistenceCodec.h keeps
         const std::byte v13[]{ std::byte{ 1 },    std::byte{ 0x8F }, std::byte{ 0xA7 },
                                std::byte{ 0xC4 }, std::byte{ 200 } };
         detail::Reader r13{ std::span<const std::byte>{ v13 } };
@@ -2690,8 +2284,6 @@ int main() {
         CHECK(out13.r2 == 0 && out13.g2 == 0 && out13.b2 == 0);
         CHECK(r13.pos == 5);  // it consumed the v13 record and no more
 
-        // And every version below it lands in the same place, so the whole
-        // history decodes flat rather than only the version just retired.
         for (std::uint32_t v = 8; v <= 13; ++v) {
             detail::Reader rv{ std::span<const std::byte>{ v13 } };
             DyeChannel     outv{};
@@ -2700,31 +2292,20 @@ int main() {
             CHECK(!outv.secondSet);
         }
 
-        // A v14 reader handed a v13 channel fails rather than inventing a mode,
-        // so a truncated record is refused instead of half-read. Same guard the
-        // v13 case above has, one version on.
         detail::Reader rShort14{ std::span<const std::byte>{ v13 } };
         DyeChannel     outShort14{};
         CHECK(!detail::GetChannel(rShort14, 14u, outShort14));
     }
 
-    {  // ⚠ END TO END: a real 0.4.0 save. NPCO v4 outer wrapping a genuine LIBR
-       // v5 inner must recover the follower's library intact. The mapping
-       // assertions above check a pure function; this checks the bytes.
-       //
-       // Before the frozen v4 branch existed, this decoded as TRUE with ZERO
-       // entries: silent data loss reported as success.
+    {  // End to end: a real 0.4.0 save. NPCO v4 outer wrapping a genuine LIBR
         OutfitLibrary inner;
         const int     idx = inner.Create("Follower Look");
         CHECK(idx >= 0);
         inner.At(static_cast<std::size_t>(idx))->hair = HairMode::kHide;
 
-        // Forge a genuine v5-shaped inner: encode at v8 and drop the 4-byte
-        // empty dye count, the 8-byte style block and the 4-byte tint block
-        // that v8, v7 and v6 appended.
         auto innerBytes = Encode(inner);
         CHECK(innerBytes.size() > 20);
-        innerBytes.resize(innerBytes.size() - 70);  // + v10 weapon + v11 custom + v12 refs + v16 facial + both eye tints + v19 blend + v22 head dye
+        innerBytes.resize(innerBytes.size() - 70);
 
         // Hand-build the NPCO v4 outer wire shape around it.
         std::vector<std::byte> outer;
@@ -2750,13 +2331,6 @@ int main() {
             CHECK(!it->second.hairBaselineCaptured);
             CHECK(it->second.hairBaselineMod.empty());
             CHECK(it->second.hairBaselineLocalID == 0u);
-            // back.size() == 1 above is what proves the inner bytes were read
-            // AT v5: for this single-outfit payload neither wrong version can
-            // even reach these fields (v6 dies needing the absent tint bytes,
-            // v4 dies on the hair byte as trailing garbage), so the entry only
-            // survives at v5. What the two assertions below buy is content
-            // FIDELITY - they catch an unrelated field-misalignment regression
-            // in the codec that still happened to land the right byte count.
             const auto* o = it->second.library.At(0);
             CHECK(o != nullptr);
             if (o) {
@@ -2766,29 +2340,18 @@ int main() {
         }
     }
 
-    {  // ⚠ THE v8 DYE BOUNDARY. A LIBR v8 payload writes THREE channels per
-       // dyed slot with the number implied by its version; v9 writes a count
-       // first and eight channels. A v8 save must still decode, land its three
-       // colours, and leave the new channels off.
-       //
-       // Forged rather than round-tripped on purpose: Encode() only ever emits
-       // the current version, so the only way to pin the OLD shape is to write
-       // the old bytes by hand. Built on the local PutLE32 so a change to the
-       // production primitives cannot move this frozen shape with it.
+    {  // The v8 dye boundary. A LIBR v8 payload writes three channels per
         OutfitLibrary lib;
         const int     idx = lib.Create("V8Dye");
         CHECK(idx >= 0);
 
-        // A v10 encode of an outfit with NO dye ends in a 4-byte zero dye count
-        // followed by a 4-byte zero weapon dye count. Drop both and append a
-        // hand-built v8 dye block in their place.
         auto bytes = Encode(lib);
         CHECK(bytes.size() > 8);
         bytes.resize(bytes.size() - 58);  // +8: v17 eye tint, v18 sclera; +1: v19 eye blend; +4: v22 head dye
 
         PutLE32(bytes, 1);   // one dyed slot
         PutLE32(bytes, 2);   // slot bit 2 (Body)
-        // EXACTLY three channels, no count ahead of them: that is v8.
+        // Exactly three channels, no count ahead of them: that is v8.
         const std::uint8_t v8[3][4] = {
             { 1, 10, 20, 30 }, { 1, 40, 50, 60 }, { 0, 0, 0, 0 }
         };
@@ -2814,24 +2377,11 @@ int main() {
             CHECK(!dye.channels[kDyeChannelCount - 1].set);
         }
 
-        // And the same bytes at the CURRENT version must be rejected, because
-        // v9 expects a channel count where v8 put colour bytes. Silent
-        // misparsing here is what a missing version guard looks like.
         OutfitLibrary wrong;
         CHECK(!Decode(bytes, kCodecVersion, wrong));
     }
 
-    {  // ⚠ END TO END, THE v8 BOUNDARY. NPCO v8 outer wrapping a genuine LIBR v8
-       // inner. Required by checklist item 3 in NpcAssignments.h: the mapping
-       // assertions only exercise a pure function, and this bug reached a build
-       // twice while that function read perfectly fine.
-       //
-       // ⚠ The inner NEEDS SURGERY NOW, and this comment used to say it did
-       // not. That was true while v9 was current: a v9 encode with no dye was
-       // byte-identical to a v8 one, both ending in a 4-byte zero dye count.
-       // v10 appends a zero weapon dye count that no v8 writer ever emitted, so
-       // it has to come off. What is being pinned is that NpcoInnerLibrVersion(8)
-       // is a frozen 8u and not the default arm's kCodecVersion.
+    {  // End to end, the v8 boundary. NPCO v8 outer wrapping a genuine LIBR v8
         OutfitLibrary inner;
         const int     idx = inner.Create("FromNpcoV8");
         CHECK(idx >= 0);
@@ -2845,7 +2395,7 @@ int main() {
         }
         auto innerBytes = Encode(inner);
         CHECK(innerBytes.size() > 4);
-        innerBytes.resize(innerBytes.size() - 54);  // strip v10 weapon + v11 custom + v12 refs + v16 facial + both eye tints + v19 blend + v22 head dye
+        innerBytes.resize(innerBytes.size() - 54);
 
         std::vector<std::byte> outer;
         PutLE32(outer, 1);                       // entry count
@@ -2865,9 +2415,6 @@ int main() {
         const auto it = back.find(NpcKey{ "Skyrim.esm", 0x1A6C1u });
         CHECK(it != back.end());
         if (it != back.end()) {
-            // With the freeze missing this reads the inner at v9, trips on the
-            // absent per-slot channel count, and drops the entry: the whole
-            // follower library gone, with the load still reporting success.
             CHECK(it->second.library.Count() == 1);
             const auto* o = it->second.library.At(0);
             CHECK(o != nullptr);
@@ -2880,10 +2427,7 @@ int main() {
         }
     }
 
-    {  // v10 WEAPON DYE ROUND TRIP. Three storages have to survive, and the
-       // third is the one a codec gets wrong: an explicitly emptied hand
-       // override is a stored value that renders UNDYED, which is a different
-       // picture from having no override and inheriting Both.
+    {  // v10 weapon dye round trip. Three storages have to survive, and the
         OutfitLibrary lib;
         const int     idx = lib.Create("WeaponDye");
         CHECK(idx >= 0);
@@ -2917,13 +2461,8 @@ int main() {
                   (DyeChannel{ true, 40, 50, 60 }));
             CHECK(o->ResolvedWeaponDyeFor(WeaponClass::Staff, WeaponHand::Right)
                       .channels[0] == (DyeChannel{ true, 70, 80, 90 }));
-            // ⚠ THE ASSERTION A CODEC LOSES. The override must come back
-            // PRESENT and EMPTY. Come back absent and the off-hand sword
-            // silently inherits the Both colour on the next load.
             CHECK(o->WeaponDyeOverrideFor(WeaponClass::Sword, WeaponHand::Left) != nullptr);
             CHECK(!o->ResolvedWeaponDyeFor(WeaponClass::Sword, WeaponHand::Left).Any());
-            // The right hand of the same class never had an override and still
-            // inherits, so "present and empty" was not just written everywhere.
             CHECK(o->WeaponDyeOverrideFor(WeaponClass::Sword, WeaponHand::Right) == nullptr);
             CHECK(o->ResolvedWeaponDyeFor(WeaponClass::Sword, WeaponHand::Right)
                       .channels[0] == (DyeChannel{ true, 10, 20, 30 }));
@@ -2931,13 +2470,7 @@ int main() {
         }
     }
 
-    {  // ⚠ THE v10 GOLDEN TAIL. Pins the weapon dye block's byte layout, which
-       // is otherwise only ever compared against itself by a round trip.
-       //
-       // The order is CANONICAL, class then hand, and that is what this really
-       // guards: the entries are written back to front below, so a codec that
-       // emitted insertion order would fail here rather than in the field on
-       // somebody else's save.
+    {  // The v10 golden tail. Pins the weapon dye block's byte layout, which
         OutfitLibrary lib;
         const int     idx = lib.Create("Golden");
         CHECK(idx >= 0);
@@ -2960,18 +2493,6 @@ int main() {
         tail.push_back(static_cast<std::byte>(WeaponHand::Both));
         PutLE32(tail, static_cast<std::uint32_t>(kDyeChannelCount));
         for (std::size_t c = 0; c < kDyeChannelCount; ++c) {
-            // TWENTY-FIVE bytes since v25 (twenty-three at v15, the blend at
-            // v19, the cut at v25), and the fifth is 255 on EVERY
-            // channel including the off ones: strength defaults to full on the
-            // struct, and PutChannel writes the member rather than branching on
-            // `set`.
-            //
-            // ⚠ THE TWO 128s ARE THE SAME RULE ONE LAYER DOWN: gloss defaults to
-            // kDyeNeutral on the struct and PutChannel writes the member, so an
-            // unset finish still carries 128 in its gloss byte. Pinning the
-            // zeros AND the 128s is the assertion that shipping flake and the
-            // finish blocks did not change one byte of what an ORDINARY dye
-            // encodes to beyond appending its defaults.
             const std::uint8_t ch[25] = { c == 0 ? std::uint8_t{ 1 } : std::uint8_t{ 0 },
                                           c == 0 ? std::uint8_t{ 1 } : std::uint8_t{ 0 },
                                           c == 0 ? std::uint8_t{ 2 } : std::uint8_t{ 0 },
@@ -3036,10 +2557,6 @@ int main() {
             }
         }
         PutLE32(tail, 0);  // v11 custom body ID is empty
-        // v12 appends the eye and brow references last, both empty here. This
-        // golden tail is compared against the END of Encode's output, so every
-        // field appended after the weapon dye block has to be mirrored or the
-        // comparison slides off the layout it exists to pin.
         PutLE32(tail, 0);  // v12 eyes: empty modName
         PutLE32(tail, 0);  // v12 eyes: localFormID
         PutLE32(tail, 0);  // v12 brows: empty modName
@@ -3076,19 +2593,7 @@ int main() {
         }
     }
 
-    {  // ⚠ THE v9 BOUNDARY, AND THE NEGATIVE CONTROL FOR WHERE THE BLOCK WENT.
-       // A v9 payload has no weapon dye block at all. Decoding one must land
-       // every armour colour EXACTLY as before and leave weapon dye empty.
-       //
-       // This is the assertion that catches a weapon block appended in the
-       // wrong place: put it ahead of the armour dye block instead of after it
-       // and the round trip above still passes, because it only ever compares
-       // the codec against itself. This one does not.
-        // ⚠ HAND BUILT SINCE v13, NOT TRUNCATED FROM A CURRENT ENCODE. This
-        // used to be `Encode(lib)` with 24 trailing bytes dropped, which worked
-        // while every version appended. The strength byte lands INSIDE each
-        // channel, so a dyed library's v9 bytes are no longer a suffix-trim of
-        // its current ones. EncodeV9OneOutfit's own note carries the argument.
+    {  // The v9 boundary, and the negative control for where the block went.
         std::vector<std::byte> dyes;
         PutV9DyeEntry(dyes, 2, { { 0, { 11, 22, 33 } }, { 1, { 44, 55, 66 } } });
         PutV9DyeEntry(dyes, 7, { { 0, { 77, 88, 99 } } });
@@ -3107,24 +2612,6 @@ int main() {
             CHECK(o->WeaponDyeOverrideFor(WeaponClass::Sword, WeaponHand::Left) == nullptr);
         }
 
-        // ⚠ THIS CONTROL WEAKENED AT v13, AND IT IS A REAL PROPERTY OF THE
-        // FORMAT RATHER THAN A TEST THAT NEEDS LOOSENING. It used to read "the
-        // same bytes at the CURRENT version must be REJECTED, because v10
-        // expects a weapon dye count where v9's record simply ends". That held
-        // while every version APPENDED: a later reader consumed the same bytes
-        // per channel, reached the true end of the v9 record, and ran out.
-        //
-        // v13 writes a byte INSIDE each channel, so a v13 reader takes FIVE
-        // bytes where v9 wrote four and walks INTO the following bytes instead
-        // of off the end. This fixture's unset channels are all zero, so the
-        // misaligned reader finds a zero entry count, then zero-length strings
-        // for every field after it, and lands exactly on the end of the buffer.
-        // Decode SUCCEEDS on bytes it has completely misread.
-        //
-        // So what is pinned is no longer "refused". It is the thing that
-        // actually matters: a version confusion must not silently hand back the
-        // v9 DATA. The tell is the strength byte, which picks up the next
-        // channel's `set` flag rather than the 255 a v9 channel means.
         OutfitLibrary wrong;
         bool          sameData = false;
         if (Decode(bytes, kCodecVersion, wrong) && wrong.At(0)) {
@@ -3134,17 +2621,7 @@ int main() {
         CHECK(!sameData);
     }
 
-    {  // ⚠ END TO END, THE v9 BOUNDARY. NPCO v9 outer wrapping a genuine LIBR v9
-       // inner. Required by checklist item 3 in NpcAssignments.h, and it is the
-       // item that matters: the mapping assertions only exercise a pure
-       // function, and this bug reached a build twice while that function read
-       // perfectly fine.
-       //
-       // Unlike the v8 case, the inner is not a current encode at all: it is
-       // built at v9 by hand. It used to be a current encode with 24 trailing
-       // bytes stripped, which stopped working at v13 because the strength byte
-       // lands INSIDE each dye channel rather than after the record, so a dyed
-       // library's v9 bytes are not a prefix of its current ones.
+    {  // End to end, the v9 boundary. NPCO v9 outer wrapping a genuine LIBR v9
         std::vector<std::byte> dyes;
         PutV9DyeEntry(dyes, 2, { { 0, { 5, 6, 7 } } });
         const auto innerBytes =
@@ -3168,10 +2645,6 @@ int main() {
         const auto it = back.find(NpcKey{ "Skyrim.esm", 0x1A6C2u });
         CHECK(it != back.end());
         if (it != back.end()) {
-            // With the freeze missing this reads the inner at v10, runs off the
-            // end looking for a weapon dye block that was never written, and
-            // drops the entry: the whole follower library gone, with the load
-            // still reporting success.
             CHECK(it->second.library.Count() == 1);
             const auto* o = it->second.library.At(0);
             CHECK(o != nullptr);
@@ -3183,21 +2656,7 @@ int main() {
         }
     }
 
-    {  // ⚠ END TO END, THE v6 BOUNDARY. NPCO v5 outer wrapping a genuine LIBR v6
-       // inner, which is what a dev build of 0.4.1 wrote. v5's outer bytes stop
-       // after the OBody pair - it has NO hair triple - and its inner payload is
-       // LIBR v6, so NpcoInnerLibrVersion(5) must be a frozen 6u rather than
-       // aliasing kCodecVersion. Required by checklist item 3 in
-       // NpcAssignments.h: the mapping assertions above only exercise a pure
-       // function, and this exact bug reached a build twice while that function
-       // read perfectly fine.
-       //
-       // Wire shape verified field by field against EncodeNpcAssignments:
-       //   count u32 | modName str | localFormID u32 | innerLen u32 | inner
-       //   | obodyBaselineCaptured u32 | obodyBaseline str        <- v5 ends here
-       // Built on the local PutLE32/PutStrV1 rather than detail::, so a change
-       // to the production primitives cannot silently move this frozen shape
-       // with it (see the note above EncodeV1).
+    {  // End to end, the v6 boundary. NPCO v5 outer wrapping a genuine LIBR v6
         OutfitLibrary inner;
         const int     idx = inner.Create("FromNpcoV5");
         CHECK(idx >= 0);
@@ -3210,17 +2669,9 @@ int main() {
             }
         }
 
-        // Forge a genuine LIBR v6 inner: encode at v8 and drop the 4-byte empty
-        // dye count (v8) plus the 8-byte hair STYLE block (v7) - an empty
-        // StyleRefKey is a 4-byte zero length plus a 4-byte form ID.
-        //
-        // This used to read `Encode(inner)` whole, because v6 WAS current. That
-        // line silently became wrong the moment kCodecVersion moved to 7, which
-        // is exactly the failure mode the checklist warns about: the version
-        // that just lost current status is the one that breaks.
         auto innerBytes = Encode(inner);
         CHECK(innerBytes.size() > 16);
-        innerBytes.resize(innerBytes.size() - 66);  // + v10 weapon + v11 custom + v12 refs + v16 facial + both eye tints + v19 blend + v22 head dye
+        innerBytes.resize(innerBytes.size() - 66);
 
         std::vector<std::byte> outer;
         PutLE32(outer, 1);                       // entry count
@@ -3237,9 +2688,6 @@ int main() {
         const auto it = back.find(NpcKey{ "Skyrim.esm", 0x1A6C0u });
         CHECK(it != back.end());
         if (it != back.end()) {
-            // The library SURVIVED. With the freeze missing, the inner bytes get
-            // read at whatever LIBR version is current and this is 0 entries -
-            // silent data loss reported as a successful load.
             CHECK(it->second.library.Count() == 1);
             CHECK(it->second.obodyBaselineCaptured);
             CHECK(it->second.obodyBaseline == "Preset B");
@@ -3253,7 +2701,7 @@ int main() {
             if (o) {
                 CHECK(o->name == "FromNpcoV5");
                 CHECK(o->hair == HairMode::kHide);
-                CHECK(o->hairTint.set);      // LIBR v6 inner: the tint IS there
+                CHECK(o->hairTint.set);      // LIBR v6 inner: the tint is there
                 CHECK(o->hairTint.r == 200);
                 CHECK(o->hairTint.g == 40);
                 CHECK(o->hairTint.b == 90);
@@ -3261,20 +2709,7 @@ int main() {
         }
     }
 
-    {  // ⚠ END TO END, THE v7 BOUNDARY. NPCO v6 outer wrapping a genuine LIBR v6
-       // inner, which is what every save written before hair STYLE existed
-       // contains. NPCO v6 outer bytes DO carry the hair triple (that is what
-       // v6 added), and its inner is LIBR v6, so NpcoInnerLibrVersion(6) must be
-       // a frozen 6u rather than aliasing kCodecVersion.
-       //
-       // Required by checklist item 3 in NpcAssignments.h. The mapping
-       // assertions above only exercise a pure function, and this bug reached a
-       // build twice while that function read perfectly fine.
-       //
-       // Wire shape, field by field against EncodeNpcAssignments:
-       //   count u32 | modName str | localFormID u32 | innerLen u32 | inner
-       //   | obodyCaptured u32 | obodyBaseline str
-       //   | hairCaptured u32 | hairMod str | hairLocalID u32   <- v6 ends here
+    {  // End to end, the v7 boundary. NPCO v6 outer wrapping a genuine LIBR v6
         OutfitLibrary inner;
         const int     idx = inner.Create("FromNpcoV6");
         CHECK(idx >= 0);
@@ -3287,11 +2722,9 @@ int main() {
             }
         }
 
-        // Same forge as above: v8 bytes minus the 4-byte dye count and the
-        // 8-byte hair style block.
         auto innerBytes = Encode(inner);
         CHECK(innerBytes.size() > 16);
-        innerBytes.resize(innerBytes.size() - 66);  // + v10 weapon + v11 custom + v12 refs + v16 facial + both eye tints + v19 blend + v22 head dye
+        innerBytes.resize(innerBytes.size() - 66);
 
         std::vector<std::byte> outer;
         PutLE32(outer, 1);                       // entry count
@@ -3311,13 +2744,10 @@ int main() {
         const auto it = back.find(NpcKey{ "Skyrim.esm", 0x1A6C0u });
         CHECK(it != back.end());
         if (it != back.end()) {
-            // The library SURVIVED. With the v6 freeze missing, the inner bytes
-            // get read at LIBR v7, run out needing the absent style block, and
-            // the entry is DROPPED - 0 entries reported as a successful load.
             CHECK(it->second.library.Count() == 1);
             CHECK(it->second.obodyBaselineCaptured);
             CHECK(it->second.obodyBaseline == "Preset C");
-            // v6's outer DOES carry the hair triple, unlike v5's.
+            // v6's outer does carry the hair triple, unlike v5's.
             CHECK(it->second.hairBaselineCaptured);
             CHECK(it->second.hairBaselineMod == "Skyrim.esm");
             CHECK(it->second.hairBaselineLocalID == 0x0A042Fu);
@@ -3328,28 +2758,14 @@ int main() {
                 CHECK(o->hair == HairMode::kShow);
                 CHECK(o->hairTint.set);
                 CHECK(o->hairTint.r == 11);
-                // A v6 inner carries no style, so it must read back EMPTY
+                // A v6 inner carries no style, so it must read back empty
                 // rather than picking up whatever followed on the wire.
                 CHECK(o->hairStyle.Empty());
             }
         }
     }
 
-    {  // ⚠ END TO END, THE v8 BOUNDARY. NPCO v7 outer wrapping a genuine LIBR v7
-       // inner, which is what every save written before outfit DYE existed
-       // contains. NPCO v7 kept v6's outer shape (the OBody pair plus the hair
-       // triple) and its inner is LIBR v7 - hair style, no dye block - so
-       // NpcoInnerLibrVersion(7) must be a frozen 7u rather than aliasing
-       // kCodecVersion.
-       //
-       // Required by checklist item 3 in NpcAssignments.h. The mapping
-       // assertions above only exercise a pure function, and this bug reached a
-       // build twice while that function read perfectly fine.
-       //
-       // Wire shape, field by field against EncodeNpcAssignments:
-       //   count u32 | modName str | localFormID u32 | innerLen u32 | inner
-       //   | obodyCaptured u32 | obodyBaseline str
-       //   | hairCaptured u32 | hairMod str | hairLocalID u32   <- v7 ends here
+    {  // End to end, the v8 boundary. NPCO v7 outer wrapping a genuine LIBR v7
         OutfitLibrary inner;
         const int     idx = inner.Create("FromNpcoV7");
         CHECK(idx >= 0);
@@ -3362,9 +2778,6 @@ int main() {
             }
         }
 
-        // Forge a genuine LIBR v7 inner: drop the 4-byte empty dye count (v8)
-        // and the 4-byte empty weapon dye count (v10), which is the whole of
-        // what those versions append for an outfit that dyes nothing.
         auto innerBytes = Encode(inner);
         CHECK(innerBytes.size() > 8);
         innerBytes.resize(innerBytes.size() - 58);  // +8: v17 eye tint, v18 sclera; +1: v19 eye blend; +4: v22 head dye
@@ -3387,9 +2800,6 @@ int main() {
         const auto it = back.find(NpcKey{ "Skyrim.esm", 0x1A6C0u });
         CHECK(it != back.end());
         if (it != back.end()) {
-            // The library SURVIVED. With the v7 freeze missing, the inner bytes
-            // get read at LIBR v8, run out needing the absent dye count, and
-            // the entry is DROPPED - 0 entries reported as a successful load.
             CHECK(it->second.library.Count() == 1);
             CHECK(it->second.obodyBaselineCaptured);
             CHECK(it->second.obodyBaseline == "Preset D");
@@ -3404,13 +2814,13 @@ int main() {
                 CHECK(o->EntryFor(kBitBody).style.modName == "Armors.esp");
                 CHECK(o->hairStyle.modName == "ApachiiSkyHair.esm");
                 // A v7 inner carries no dye, so every channel must read back
-                // OFF rather than picking up whatever followed on the wire.
+                // off rather than picking up whatever followed on the wire.
                 CHECK(!o->AnyDye());
             }
         }
     }
 
-    {  // Hair STYLE round-trips at the current version.
+    {  // Hair style round-trips at the current version.
         OutfitLibrary lib;
         const int     idx = lib.Create("Styled");
         CHECK(idx >= 0);
@@ -3459,8 +2869,6 @@ int main() {
     }
 
     {  // v21: head-part slots the load order invented survive a round trip, and
-       // the slot NUMBER travels with each reference rather than being implied
-       // by position. MEASURED numbers from the dev rig: 32 horns, 110 ears.
         OutfitLibrary lib;
         lib.Create("Horned");
         lib.At(0)->SetCustomHeadPart(110, StyleRefKey{ "ChooeyDintEarsEdit.esp", 0x838 });
@@ -3483,7 +2891,7 @@ int main() {
         }
     }
 
-    {  // ONE ENTRY PER SLOT. Setting the same slot twice replaces rather than
+    {  // One entry per slot. Setting the same slot twice replaces rather than
        // appends, because two entries for one slot would make the winner depend
        // on write order instead of on anything the player did.
         OutfitLibrary lib;
@@ -3494,8 +2902,6 @@ int main() {
         CHECK(lib.At(0)->CustomHeadPart(32) ==
               (StyleRefKey{ "NK_HornSlider.esp", 0x999 }));
 
-        // Clearing ERASES, so an outfit that never touched a slot and one that
-        // was set and then cleared encode to the same bytes.
         OutfitLibrary untouched;
         untouched.Create("Rehorned");
         lib.At(0)->SetCustomHeadPart(32, StyleRefKey{});
@@ -3503,17 +2909,10 @@ int main() {
         CHECK(Encode(lib) == Encode(untouched));
     }
 
-    {  // A v20 record predates the field entirely and decodes to an outfit
-       // naming no invented slot, which is what every outfit written before
-       // this feature meant.
+    {
         OutfitLibrary lib;
         CHECK(lib.Create("PreSlots") >= 0);
         auto bytes = Encode(lib);
-        // ⚠ EIGHT, NOT FOUR, SINCE v22. Two counted blocks now sit past the v20
-        // boundary and an empty outfit contributes a zero count to each: the v21
-        // invented-slot list and the v22 head-part dyes. Dropping only the last
-        // one leaves a v21 record and this test would then be pinning the wrong
-        // boundary while still passing.
         bytes.resize(bytes.size() - 9);  // exactly v20 bytes
 
         OutfitLibrary back;
@@ -3527,9 +2926,7 @@ int main() {
         }
     }
 
-    {  // v22: a head-part dye survives a round trip, keyed by slot AND part.
-       // The shapes are the 2026-08-17 census: a hair contributing nine parts on
-       // slot 3 with two of them dyeable, and a horn on invented slot 106.
+    {  // v22: a head-part dye survives a round trip, keyed by slot and part.
         OutfitLibrary lib;
         lib.Create("Dyed horns");
         const StyleRefKey acc{ "Tullius Hair 3 SMP.esp", 0x801 };
@@ -3550,9 +2947,6 @@ int main() {
         CHECK(r != nullptr);
         if (r) {
             CHECK(r->HeadPartDyeCount() == 3);
-            // ⚠ TWO PARTS ON ONE SLOT COME BACK AS TWO, which is the whole
-            // reason the key is a pair. A slot-keyed record would have merged
-            // these into one colour on the way out.
             CHECK(r->HeadPartDyeFor(3, acc).channels[0] ==
                   (DyeChannel{ true, 210, 170, 60 }));
             CHECK(r->HeadPartDyeFor(3, body).channels[1] ==
@@ -3566,10 +2960,6 @@ int main() {
     }
 
     {  // A v21 record stops before the head-part dyes and decodes to an outfit
-       // that colours no head part, which is what every outfit written by the
-       // 2026-08-16 and 2026-08-17 builds meant. Those saves exist on the dev
-       // rig, so this boundary is a live compatibility case rather than a
-       // hypothetical one.
         OutfitLibrary lib;
         CHECK(lib.Create("PreHeadDye") >= 0);
         lib.At(0)->SetCustomHeadPart(106, StyleRefKey{ "ED Horns RMIntegration.esp", 0x582D });
@@ -3583,16 +2973,12 @@ int main() {
         CHECK(r != nullptr);
         if (r) {
             CHECK(!r->AnyHeadPartDye());
-            // ...and the invented slot it DOES name still arrives, so the
-            // boundary drops one field rather than the record.
             CHECK(r->CustomHeadPart(106) ==
                   (StyleRefKey{ "ED Horns RMIntegration.esp", 0x582D }));
         }
     }
 
-    {  // Clearing a head-part dye ERASES its entry, so an outfit that never
-       // dyed a part and one that was dyed and cleared encode to the same bytes.
-       // The same rule the invented-slot list above is pinned on.
+    {  // Clearing a head-part dye erases its entry, so an outfit that never
         OutfitLibrary lib;
         lib.Create("Cleared");
         const StyleRefKey horn{ "NK_HornSlider.esp", 0x81F };
@@ -3605,9 +2991,7 @@ int main() {
         CHECK(Encode(lib) == Encode(untouched));
     }
 
-    {  // ⚠ CANONICAL ORDER ON THE WIRE. Two outfits given the same colours in a
-       // different order must encode to the SAME bytes, or the golden layout is
-       // whichever swatch a fixture happened to click first.
+    {  // Canonical order on the wire. Two outfits given the same colours in a
         const StyleRefKey acc{ "H.esp", 0x801 };
         const StyleRefKey body{ "H.esp", 0x802 };
         const StyleRefKey horn{ "ED.esp", 0x582D };
@@ -3631,15 +3015,7 @@ int main() {
         CHECK(Encode(one) == Encode(other));
     }
 
-    {  // ⚠ A COUNT BEYOND THE BOUND IS REFUSED BEFORE ANYTHING IS RESERVED.
-       // A corrupt record can claim any count, and reserving on it commits the
-       // allocation the record CLAIMS rather than the one it carries.
-       //
-       // ⚠ THE COUNT HERE IS ENORMOUS ON PURPOSE, AND A SMALL ONE MADE THIS
-       // TEST VACUOUS. At kMaxCustomHeadParts + 1 the decode returns false
-       // whether the bound exists or not, because the entry read runs off the
-       // end of the buffer a line later and fails there instead. Only a count
-       // large enough to make the reserve itself ruinous separates the two.
+    {  // A count beyond the bound is refused before anything is reserved.
         OutfitLibrary lib;
         CHECK(lib.Create("Corrupt") >= 0);
         auto bytes = Encode(lib);
@@ -3669,11 +3045,6 @@ int main() {
     }
 
     {  // forward tolerance: a dye entry whose slot bit is out of range is
-       // consumed and lands nowhere - the stream stays aligned and the other
-       // dyed slots survive. Hand-built bytes, since Encode() would never
-       // emit an invalid bit itself. This pins the decode-site tolerance
-       // (SetDye's bounds guard doing the ignoring), which the armor block
-       // deliberately does NOT share: harmonizing the two loops breaks here.
         std::vector<std::byte> buf;
         PutLE32(buf, 1);                     // outfit count = 1
         PutLE32(buf, 1);                     // active = outfit 0
@@ -3697,10 +3068,6 @@ int main() {
         PutLE32(buf, 0);                     // hairStyle: localFormID (v7)
 
         PutLE32(buf, 2);                     // dye entry count = 2 (v8, v9)
-        // Written from kDyeChannelCount rather than a literal, so widening the
-        // channels again keeps this test honest instead of quietly measuring
-        // the wrong number of bytes.
-        // entry 0: bit 0xFFFFFFFF - out of range, must be consumed and ignored
         PutLE32(buf, 0xFFFFFFFFu);
         PutLE32(buf, 0);                     // garment: empty modName (v24)
         PutLE32(buf, 0);                     // garment: localFormID (v24)
@@ -3728,9 +3095,6 @@ int main() {
             buf.push_back(std::byte{ 0 });    // blend: defer (v19)
             buf.push_back(std::byte{ 128 });  // cut: halfway (v25)
         }
-        // entry 1: a valid primary dye on bit 2. The garment key is EMPTY, and
-        // it has to be: this forge writes an armor slot count of 0, so bit 2
-        // holds no style and an empty key is what DyeFor(2) resolves against.
         PutLE32(buf, 2);
         PutLE32(buf, 0);                     // garment: empty modName (v24)
         PutLE32(buf, 0);                     // garment: localFormID (v24)
@@ -3812,9 +3176,6 @@ int main() {
 
         OutfitLibrary back;
         CHECK(Decode(buf, kCodecVersion, back));  // aligned: the trailing-garbage
-                                                  // check passes only if the bad
-                                                  // entry consumed its count AND
-                                                  // all of its channel bytes
         const auto* o = back.At(0);
         CHECK(o != nullptr);
         if (o) {
@@ -3850,10 +3211,7 @@ int main() {
         CHECK(!Decode(buf, kCodecVersion, back));
     }
 
-    {  // truncation INSIDE a dye entry, mid-channel, fails cleanly. The
-       // per-read r.ok bailouts inside the channel loop are what catch this;
-       // hoisting them out of the loop keeps every other test green and
-       // breaks exactly here.
+    {  // truncation inside a dye entry, mid-channel, fails cleanly. The
         OutfitLibrary lib;
         lib.Create("Dyed");
         auto* o = lib.At(0);
@@ -3862,38 +3220,13 @@ int main() {
             o->SetDye(2, DyeChannelId::kPrimary, DyeChannel{ true, 200, 100, 50 });
         }
         auto bytes = Encode(lib);
-        // ⚠ 7, NOT 3: the empty v10 weapon dye count is 4 bytes and now sits
-        // AFTER the dye channels, so a 3-byte cut lands in that count and this
-        // test would still pass while no longer testing anything about a
-        // mid-channel truncation. The number has to move with every field
-        // appended after the dye block.
-        // ⚠ THIS WENT STALE ONCE ALREADY AND THE TEST STAYED GREEN THROUGH IT.
-        // At 43 the tail was 45 bytes (v10 weapon 4, v11 ID 4, v12 refs 16, v16
-        // facial 8, v17 eye 4, v18 sclera 4, v19 blend 1, v20 second eye 4), so
-        // the cut stopped two bytes INTO the weapon dye count and Decode failed
-        // on that U32 rather than inside GetChannel. It still returned false,
-        // so the assertion passed while testing nothing it was written for.
-        // 45 + 3 lands three bytes into the last channel again.
-        bytes.resize(bytes.size() - 53);     // the 49-byte tail (v22 head dye included), plus 3 into the last channel's RGB
+        bytes.resize(bytes.size() - 53);
 
         OutfitLibrary back;
         CHECK(!Decode(bytes, kCodecVersion, back));
     }
 
-    {  // ⚠ DROP-PATH ALIGNMENT at v6. A two-entry v6 stream whose FIRST entry's
-       // inner library is undecodable: that entry is dropped, and the drop path
-       // must consume every trailing per-entry field the success path does, or
-       // the reader is left mid-record and every later follower is lost.
-       //
-       // Entry 1's tail is 45 bytes: obodyCaptured u32 (4) + "Dropped Preset"
-       // str (4 + 14) + hairCaptured u32 (4) + "Dropped.esp" str (4 + 11) +
-       // hairLocalID u32 (4). The strings are deliberately NON-empty so a
-       // short-consuming drop path lands mid-string and fails hard, instead of
-       // a run of zeroes happening to re-parse as a plausible next entry.
-       //
-       // Entry 2 carries its OWN key and its own hairBaselineLocalID: asserting
-       // both is what proves the reader resumed at exactly the right byte, not
-       // merely that it resumed somewhere that still parsed.
+    {  // Drop-path alignment at v6. A two-entry v6 stream whose first entry's
         OutfitLibrary goodB;
         CHECK(goodB.Create("Bravo") == 0);
         if (auto* o = goodB.At(0)) {
@@ -3901,9 +3234,6 @@ int main() {
         }
         const auto innerB = Encode(goodB);
 
-        // Undecodable inner: a count above kMaxOutfits, which OS::Decode
-        // rejects outright. Only 8 bytes long, and innerLen says so, so the
-        // OUTER stream stays aligned across the skip on its own.
         std::vector<std::byte> corruptInner;
         PutLE32(corruptInner, static_cast<std::uint32_t>(kMaxOutfits) + 1);
         PutLE32(corruptInner, 0);
@@ -3953,10 +3283,6 @@ int main() {
     }
 
     {  // 'HCOL' round trip: the player's captured hair colour baseline
-       // survives encode/decode intact. This is the pure logic behind
-       // Persistence.cpp's SaveCallback/LoadCallback HCOL block, which cannot
-       // itself compile into this pure test target (it talks to the live
-       // SKSE serialization interface).
         const auto bytes = EncodeHairBaseline("Skyrim.esm", 0x0EB60Fu);
 
         std::string   modName;
@@ -3989,9 +3315,6 @@ int main() {
     }
 
     {  // Trailing garbage after an otherwise well-formed pair is refused too,
-       // matching Decode/DecodeNpcAssignments's own end-of-stream check: this
-       // record's bytes are not a longer stream that a partial parse could
-       // legitimately stop short of, so any leftover byte is corruption.
         auto bytes = EncodeHairBaseline("Skyrim.esm", 0x0EB60Fu);
         bytes.push_back(std::byte{ 0xFF });
         std::string   modName;
@@ -4000,10 +3323,6 @@ int main() {
     }
 
     {  // An empty mod name decodes to "not captured" even though the bytes
-       // parse cleanly (r.ok stays true and every byte is consumed) - it is
-       // the same rule HairColor::Resolve applies to a captured value it is
-       // asked to resolve, so a record that somehow claimed an empty plugin
-       // name can never be treated as a real captured original.
         const auto bytes = EncodeHairBaseline("", 0x1234u);
         std::string   modName;
         std::uint32_t localFormID = 0;
@@ -4011,9 +3330,6 @@ int main() {
     }
 
     {  // 'HPBS' round trip: the player's captured pre-Fitting-Room head parts,
-       // one row per slot. The style counterpart of the 'HCOL' block above,
-       // and the reason it exists is in PersistenceCodec.h: the capture used
-       // to be session state keyed on a form id that is 0x14 in every save.
         const std::vector<HeadPartBaselineRow> rows{
             { 0u, "Skyrim.esm", 0x0EB60Fu },      // hair
             { 2u, "Skyrim.esm", 0x0D2004u },      // eyes
@@ -4027,8 +3343,6 @@ int main() {
     }
 
     {  // No captures at all is a legal record rather than a malformed one: a
-       // character who has had nothing changed still round trips, and decodes
-       // to an empty list rather than to a failure.
         const auto bytes = EncodeHeadPartBaseline({});
         std::vector<HeadPartBaselineRow> out{ { 7u, "Stale.esp", 1u } };
         CHECK(DecodeHeadPartBaseline(bytes, out));
@@ -4036,7 +3350,7 @@ int main() {
     }
 
     {  // Truncation, trailing garbage and an empty plugin name are all refused
-       // WHOLE. Half-adopting a baseline is how a character ends up with
+       // Whole. Half-adopting a baseline is how a character ends up with
        // someone else's face in one slot and their own in the next.
         const std::vector<HeadPartBaselineRow> rows{ { 0u, "Skyrim.esm", 0x0EB60Fu },
                                                      { 2u, "Skyrim.esm", 0x0D2004u } };
@@ -4057,17 +3371,11 @@ int main() {
 
         CHECK(!DecodeHeadPartBaseline({}, out));  // not even a count
 
-        // An empty name that still claims a form id can never resolve, so it
-        // is a fault; the (empty, 0) shape below is the one exception.
         const auto emptyName = EncodeHeadPartBaseline({ { 0u, "", 0x1234u } });
         CHECK(!DecodeHeadPartBaseline(emptyName, out));
     }
 
     {  // The "nothing" row: an empty plugin name with a zero form id means the
-       // player had NO part in that slot before Fitting Room touched it. It
-       // round trips beside real rows, because RestoreSlot wears the slot's
-       // placeholder for it and a reload would otherwise forget that there was
-       // ever nothing there.
         const std::vector<HeadPartBaselineRow> rows{
             { 106u, "", 0u },                     // horns: they had none
             { 110u, "Chooey.esp", 0x000801u },    // ears: they had this one
@@ -4090,16 +3398,8 @@ int main() {
         CHECK(!DecodeHeadPartBaseline(bytes, out));
     }
 
-    {  // 'RULE' record (Task 10): a full round trip of every field, including
-       // a rulesJson blob well past the 512-byte kMaxStringLen cap that the
-       // shared Str()/PutStr helpers enforce elsewhere in this file. This
-       // pins an actual bug the first draft of EncodeRuleState/DecodeRuleState
-       // had: routing rulesJson through PutStr/Str (sized for short fields
-       // like mod names) would silently reject any save with more than a
-       // handful of rules. rulesJson gets its own length prefix specifically
-       // so a real rule set is never bound by that cap.
-        // ---- 'SEXF', the sex a look states --------------------------------
-        {  // Both values round-trip, and FALSE is a real answer rather than an
+    {
+        {  // Both values round-trip, and false is a real answer rather than an
            // absent record: "this look says male" and "we were never told" are
            // different states and only the second may leave the base alone.
             bool female = true;
@@ -4119,26 +3419,69 @@ int main() {
             CHECK(female);
         }
 
+        // ---- 'FSLD', the face sliders the engine drops on load ---------------
+        {  // Round trip, bit exact. A slider the engine never set is FLT_MAX
+           // and a preset it never set is -1, and both are real values that
+           // have to come back as they went in.
+            FaceSliders in{};
+            for (std::size_t i = 0; i < in.morphs.size(); ++i) {
+                in.morphs[i] = 0.1f * static_cast<float>(i) - 0.7f;
+            }
+            in.morphs[18] = kFaceSliderUnset;
+            in.parts      = { 0, -1, 3, 7 };
+            FaceSliders out{};
+            CHECK(DecodeFaceSliders(EncodeFaceSliders(in), out));
+            CHECK(out.morphs == in.morphs);
+            CHECK(out.parts == in.parts);
+            CHECK(FaceSlidersAnySet(out));
+        }
+        {  // A block the engine left blank is not worth a record, and that is
+           // the state every load hands us.
+            FaceSliders blank{};
+            blank.morphs.fill(kFaceSliderUnset);
+            blank.parts.fill(-1);
+            CHECK(!FaceSlidersAnySet(blank));
+            blank.parts[2] = 0;
+            CHECK(FaceSlidersAnySet(blank));
+            blank.parts[2]  = -1;
+            blank.morphs[5] = 0.0f;
+            CHECK(FaceSlidersAnySet(blank));
+        }
+        {  // Empty, truncated and over-long are all refused with a_out left
+           // alone: half a face is worse than the blank one.
+            FaceSliders in{};
+            in.morphs.fill(0.25f);
+            in.parts.fill(1);
+            FaceSliders out{};
+            out.morphs.fill(9.0f);
+            CHECK(!DecodeFaceSliders(std::span<const std::byte>{}, out));
+            auto bytes = EncodeFaceSliders(in);
+            auto shortBytes = bytes;
+            shortBytes.pop_back();
+            CHECK(!DecodeFaceSliders(shortBytes, out));
+            bytes.push_back(std::byte{ 0x00 });
+            CHECK(!DecodeFaceSliders(bytes, out));
+            CHECK(out.morphs[0] == 9.0f);
+        }
+        {  // A count that is not the engine's is a different layout, refused.
+            FaceSliders in{};
+            auto bytes = EncodeFaceSliders(in);
+            bytes[0] = std::byte{ 18 };
+            FaceSliders out{};
+            CHECK(!DecodeFaceSliders(bytes, out));
+        }
+
         // ---- 'FTNT', the export a look's baked face lives in ---------------
         {  // Round trip, including the space and the FR_ prefix a real jslot
-           // carries. The name is what the late-rebake gate compares against,
-           // so a codec that mangled either end would make a legitimate look
-           // read as residue and get its own face rebaked away.
             std::string jslot;
             CHECK(DecodeLookFaceTint(EncodeLookFaceTint("FR_Umbrael 17"), jslot));
             CHECK(jslot == "FR_Umbrael 17");
         }
-        {  // Empty is REFUSED rather than round-tripped, and that is the whole
-           // convention: absence is carried by the record not being written,
-           // exactly as 'SKTN' and 'SEXF' carry theirs. An empty jslot names no
-           // file, so a record holding one is malformed, and accepting it would
-           // hand HeadBuildHook a path of "Textures\\CharGen\\Exported\\.dds" to
-           // bind every build for the rest of the session.
+        {  // Empty is refused rather than round-tripped, and that is the whole
             std::string jslot = "untouched";
             CHECK(!DecodeLookFaceTint(EncodeLookFaceTint(""), jslot));
         }
         {  // Truncated and over-long are both refused. a_jslot is not trusted
-           // on false, so the test only asserts the verdict.
             std::string jslot;
             CHECK(!DecodeLookFaceTint(std::span<const std::byte>{}, jslot));
             auto bytes = EncodeLookFaceTint("FR_Nord 3");
@@ -4163,7 +3506,7 @@ int main() {
             CHECK(DecodeSkinToneHold(EncodeSkinToneHold(0, 0, 0, 0.0f), r, g, b, s));
             CHECK(s == 0.0f);
         }
-        {  // Out-of-range strength is clamped at WRITE time, so a record can
+        {  // Out-of-range strength is clamped at write time, so a record can
            // never be written in a shape its own decoder would have to guess
            // about. Same discipline PutStr follows for over-long fields.
             std::uint8_t r = 0, g = 0, b = 0;
@@ -4190,19 +3533,14 @@ int main() {
         }
 
         // ---- 'OVLB', the player's overlay art -----------------------------
-        {  // ⚠ THE SAME BLOB REASONING AS rulesJson BELOW, and the same trap.
-           // A populated overlays block is a JSON document with a texture path
-           // per layer, so it passes 512 bytes without trying and PutStr would
-           // silently refuse the save. This pins the length prefix.
+        {  // The same blob reasoning as rulesJson below, and the same trap.
             const std::string json(1500, 'j');
             std::string       back;
             CHECK(DecodeOverlayBaseline(EncodeOverlayBaseline(json), back));
             CHECK(back == json);
             CHECK(back.size() == 1500);
         }
-        {  // ⚠ EMPTY DECODES SUCCESSFULLY and is not the same as an absent
-           // record: "recorded, and it was empty" versus "a save from before
-           // this build". The decoder must not conflate them by failing.
+        {  // Empty decodes successfully and is not the same as an absent
             std::string back = "not touched yet";
             CHECK(DecodeOverlayBaseline(EncodeOverlayBaseline(std::string{}), back));
             CHECK(back.empty());
@@ -4243,7 +3581,7 @@ int main() {
     }
 
     {  // Defaults (no pin, engine on, empty rules) round-trip too - the shape
-       // a save with an EXPLICIT but otherwise-empty 'RULE' record carries,
+       // a save with an explicit but otherwise-empty 'RULE' record carries,
        // distinct from having no record at all.
         RuleRecordFields fields;  // all defaults
         RuleRecordFields back;
@@ -4253,14 +3591,7 @@ int main() {
         CHECK(back.pinnedName.empty());
     }
 
-    {  // ⚠ THE PROBE: a >512-char pinnedName used to encode cleanly and
-       // then be REFUSED by Reader::Str's kMaxStringLen check -
-       // DecodeRuleState returned false and the save lost its entire rule
-       // set AND its pin, even though only the pin name was too long.
-       // PutStr now clamps at WRITE time, so a record can no longer be
-       // written in a shape its own decoder rejects: this decodes cleanly,
-       // with the over-long field truncated rather than poisoning
-       // everything else riding in the same record.
+    {  // A >512-char pinnedName. PutStr clamps at write time, so a
         RuleRecordFields fields;
         fields.rulesJson  = "{\"version\":1,\"rules\":[]}";
         fields.pinned     = true;
@@ -4273,12 +3604,7 @@ int main() {
         CHECK(back.pinnedName.size() == 512);  // clamped, not lost
     }
 
-    {  // The idCount > 4096 guard is the ONLY hard allocation limit
-       // standing between a corrupted length prefix and
-       // disabledPackIds.reserve() attempting to allocate space for
-       // billions of strings. Hand-built bytes (a valid rulesJson blob,
-       // engine/pin bytes and two empty strings, then an absurd idCount)
-       // confirm DecodeRuleState refuses rather than reserving.
+    {  // The idCount > 4096 guard is the only hard allocation limit
         std::vector<std::byte> buf;
         detail::PutBlob(buf, "{\"version\":1,\"rules\":[]}");  // rulesJson
         detail::PutU8(buf, 1);              // engineEnabled = true
@@ -4292,18 +3618,6 @@ int main() {
     }
 
     {  // A 'RULE' record that fails to decode (empty, garbage, or a length
-       // prefix claiming more than is present) must never partially write
-       // its output: a false return has to be trustworthy on its own,
-       // without the caller also needing to know which fields got mutated
-       // before the corruption was discovered. This is the codec's OWN
-       // contract, pinned here independently of any caller - it is NOT
-       // what makes Persistence::LoadCallback clear the pin on a missing or
-       // rejected record; that guarantee comes from LoadCallback's
-       // haveRuleRecord staying false, so it never even looks at a
-       // partially-decoded RuleRecordFields in the first place (see the
-       // LoadCallback comment in Persistence.cpp). Keeping the two
-       // guarantees straight matters: conflating them is how a real
-       // load-path regression later gets waved through on "that's tested".
         RuleRecordFields seed;
         seed.pinned     = true;
         seed.pinnedName = "should not survive a failed decode";
@@ -4340,10 +3654,6 @@ int main() {
     }
 
     {  // ---- 'DFLK' / 'DFBD': this save's character defaults -----------------
-        //
-        // These moved out of default-looks.json and default-bodies.json because
-        // a default costs a look to set and the charge lives in the co-save, so
-        // a file on disk meant paying, reloading and keeping the purchase.
         using OS::DecodeDefaultBodies;
         using OS::DecodeDefaultLooks;
         using OS::DefaultBodyRecord;
@@ -4351,20 +3661,12 @@ int main() {
         using OS::EncodeDefaultBodies;
         using OS::EncodeDefaultLooks;
 
-        // Empty round trips, and it has to: a save whose character has no
-        // default still writes the record, and that written emptiness is what
-        // says "this save has been through this build" so the one-time import
-        // from the old file never runs twice.
         constexpr std::uint32_t kDflkV2 = OS::kDefaultLookVersion;
 
         std::vector<DefaultLookRecord> emptyLooks;
         CHECK(DecodeDefaultLooks(EncodeDefaultLooks({}), kDflkV2, emptyLooks));
         CHECK(emptyLooks.empty());
 
-        // ⚠ THE CURRENT VERSION IS 4, AND THE THREE OLDER ONES ARE STILL READ.
-        // Named as a literal rather than taken from the constant, so a future
-        // bump has to come here and decide what it does to the older halves
-        // instead of sliding past a test that always agrees with itself.
         CHECK(OS::kDefaultLookVersion == 4u);
 
         DefaultLookRecord a;
@@ -4373,32 +3675,19 @@ int main() {
         a.hairId   = 0x0012C4;
         a.eyesMod  = "TheEyesOfBeauty.esp";
         a.eyesId   = 0x00081F;
-        // Brows deliberately left unset: each part is independent, and an entry
-        // with only some of them filled is the normal state, not half written.
         DefaultLookRecord b;
         b.modAndId = "Skyrim.esm|013478";  // a follower, who is per-save too now
         b.browsMod = "Skyrim.esm";
         b.browsId  = 0x0511BC;
 
-        // Facial hair on one of them, unset on the other, for the same reason
-        // brows are unset above: the parts are independent.
         a.facialMod = "Beards.esp";
         a.facialId  = 0x000A21;
 
-        // And a default hair COLOUR on one of them (v3). Independent of the
-        // style exactly as the four references are independent of each other:
-        // "she is always this shade of red" is a separate statement from "she
-        // always wears this hairstyle", and a character may make either one
-        // without the other.
         a.hairTintSet = true;
         a.hairTintR   = 0x8A;
         a.hairTintG   = 0x2B;
         a.hairTintB   = 0x0E;
 
-        // And pinned slots (v4), on the character who already has the most
-        // filled in. Two of them, because the list is counted rather than one
-        // field: a character with horns AND cat ears is the case a fixed-width
-        // record could not have expressed.
         a.customHeadParts.push_back({ 106u, "ED Horns RMIntegration.esp", 0x000D41u });
         a.customHeadParts.push_back({ 110u, "ChooeyDintEarsEdit.esp", 0x0007A2u });
 
@@ -4408,12 +3697,6 @@ int main() {
         CHECK(looksBack[0] == a);
         CHECK(looksBack[1] == b);
 
-        // ⚠⚠ A v1 RECORD STILL DECODES, AND THIS IS THE TEST THAT SAYS THE
-        // BUMP DID NOT DELETE ANYBODY'S DEFAULTS. The read path used to
-        // demand version equality, so 'DFLK' v2 without this would have
-        // SKIPPED every record written before facial hair existed and quietly
-        // dropped every default the player had set. The v1 bytes are forged
-        // rather than truncated: a v1 row simply stops after the brow pair.
         {
             std::vector<std::byte> v1;
             OS::detail::PutU32(v1, 1u);  // one row
@@ -4432,18 +3715,10 @@ int main() {
             CHECK(old[0].eyesId == 0x00081Fu);
             CHECK(old[0].facialMod.empty());  // a v1 save names no facial hair
             CHECK(old[0].facialId == 0u);
-            // And the same bytes read AS v2 must FAIL rather than half-read:
-            // the row is short by a pair, which is what the version is for.
             std::vector<DefaultLookRecord> mis;
             CHECK(!DecodeDefaultLooks(v1, kDflkV2, mis));
         }
 
-        // ⚠⚠ AND A v2 RECORD STILL DECODES, which is the same test one version
-        // on and it is not redundant. v3 appends a hair COLOUR, so the moment
-        // the constant moved to 3 every save written since facial hair landed
-        // became the "older half", and without this they would be refused and
-        // every default in them dropped. The bytes are forged rather than
-        // truncated, for the reason the v1 block gives.
         {
             std::vector<std::byte> v2;
             OS::detail::PutU32(v2, 1u);  // one row
@@ -4461,21 +3736,12 @@ int main() {
             CHECK(DecodeDefaultLooks(v2, 2u, old));
             CHECK(old.size() == 1);
             CHECK(old[0].facialMod == "Beards.esp");
-            // ⚠ A v2 SAVE NAMES NO DEFAULT COLOUR, and that is the "changes
-            // nothing" default rather than a black one: the character keeps
-            // whatever colour they already had, which is byte for byte what
-            // that save already did.
             CHECK(!old[0].hairTintSet);
             CHECK(old[0].hairTintR == 0u);
-            // The same bytes read AS v3 must fail rather than half-read.
             std::vector<DefaultLookRecord> mis2;
             CHECK(!DecodeDefaultLooks(v2, kDflkV2, mis2));
         }
 
-        // ⚠⚠ AND A v3 RECORD STILL DECODES. Same test one version on, and it
-        // is not redundant for the same reason the v2 block is not: v4 appends
-        // the pinned slots, so the moment the constant moved to 4 every save
-        // written since the hair colour landed became the older half.
         {
             std::vector<std::byte> v3;
             OS::detail::PutU32(v3, 1u);  // one row
@@ -4488,7 +3754,7 @@ int main() {
             OS::detail::PutU32(v3, 0u);
             OS::detail::PutStr(v3, "");
             OS::detail::PutU32(v3, 0u);
-            OS::detail::PutU8(v3, 1u);     // a colour IS set
+            OS::detail::PutU8(v3, 1u);     // a colour is set
             OS::detail::PutU8(v3, 0x8Au);
             OS::detail::PutU8(v3, 0x2Bu);
             OS::detail::PutU8(v3, 0x0Eu);
@@ -4498,18 +3764,11 @@ int main() {
             CHECK(old.size() == 1);
             CHECK(old[0].hairTintSet);
             CHECK(old[0].hairTintR == 0x8Au);
-            // ⚠ A v3 SAVE PINS NOTHING, and an empty list is exactly what that
-            // save said rather than a loss: those characters wore whatever
-            // their outfit named and their own part otherwise.
             CHECK(old[0].customHeadParts.empty());
-            // The same bytes read AS v4 must fail rather than half-read.
             std::vector<DefaultLookRecord> mis3;
             CHECK(!DecodeDefaultLooks(v3, kDflkV2, mis3));
         }
 
-        // ⚠⚠ A CORRUPT SLOT COUNT IS REFUSED BEFORE IT IS RESERVED. The count
-        // is the one field in this record an attacker or a truncated file can
-        // set freely, and reserve() on it is a large allocation.
         {
             std::vector<std::byte> huge;
             OS::detail::PutU32(huge, 1u);
@@ -4531,11 +3790,6 @@ int main() {
             CHECK(!DecodeDefaultLooks(huge, kDflkV2, never));
         }
 
-        // ⚠ A PIN CLEARED IS A PIN GONE, not a pin stored empty. An entry that
-        // encoded an empty reference would read back as "this character always
-        // wears nothing there", which is what having no pin already means, and
-        // it would also make a set-then-cleared character differ on the wire
-        // from one that never pinned anything.
         {
             DefaultLookRecord none;
             none.modAndId = "Skyrim.esm|00001A";
@@ -4548,10 +3802,6 @@ int main() {
             CHECK(noneBack[0] == none);
         }
 
-        // ⚠ A DEFAULT OF BLACK IS A DEFAULT, and the flag is what says so. An
-        // encoder that dropped a cleared RGB, or a decoder that read the flag
-        // back off the colour, would turn "she is always jet black" into "she
-        // has no default colour" across one save.
         {
             DefaultLookRecord black;
             black.modAndId    = "Skyrim.esm|000019";
@@ -4572,10 +3822,6 @@ int main() {
             CHECK(!DecodeDefaultLooks(EncodeDefaultLooks({ a }), 99u, future));
         }
 
-        // Truncation and trailing garbage are both refused, so a corrupt record
-        // leaves the map EMPTY rather than half read. The caller must not fall
-        // back to the old file on a refusal: that would put the cross-save leak
-        // straight back.
         auto looksBytes = EncodeDefaultLooks({ a });
         looksBytes.pop_back();
         std::vector<DefaultLookRecord> broken;
@@ -4602,8 +3848,8 @@ int main() {
         std::vector<DefaultBodyRecord> bodyBroken;
         CHECK(!DecodeDefaultBodies(bodyBytes, bodyBroken));
 
-        // ⚠ AN ABSURD COUNT IS REFUSED BEFORE ANY RESERVE. Without this a
-        // corrupt four bytes asks for a four-billion-entry vector.
+        // An absurd count is refused before any reserve. Without this a corrupt
+        // four bytes asks for a four-billion-entry vector.
         std::vector<std::byte> huge;
         for (int i = 0; i < 4; ++i) {
             huge.push_back(std::byte{ 0xFF });
@@ -4614,7 +3860,7 @@ int main() {
         CHECK(!DecodeDefaultBodies(huge, neverB));
     }
 
-    {  // v23 round-trip: an outfit's push-up survives, and a v22 record has none
+    {
         OutfitLibrary lib;
         lib.Create("Bodice");
         lib.Activate(0);
@@ -4631,11 +3877,6 @@ int main() {
             CHECK(o->pushUp == PushUpMode::kFull);
         }
 
-        // ⚠⚠ THE GUARANTEE THAT ACTUALLY MATTERS IS THE UPGRADE. A v22 record
-        // is these bytes with the last one gone, and it has to DECODE rather
-        // than be refused: a refusal here empties the player's whole library,
-        // not one outfit of it. kNone is what every outfit written before this
-        // meant.
         auto v22 = bytes;
         v22.resize(v22.size() - 1);
         OutfitLibrary older;
@@ -4647,9 +3888,6 @@ int main() {
             CHECK(p->pushUp == PushUpMode::kNone);
         }
 
-        // ⚠ AND AN OUT-OF-RANGE BYTE READS AS OFF rather than as a mode the
-        // recipe table has no arm for. A later build with a third level writes
-        // exactly this byte, and the record still has to survive it.
         auto bad  = bytes;
         bad.back() = std::byte{ 200 };
         OutfitLibrary tolerated;

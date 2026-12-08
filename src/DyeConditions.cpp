@@ -2,19 +2,10 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdio>
 #include <utility>
 
 namespace OS {
-
     namespace {
-        // Skyrim's eighteen skills and their ActorValue numbers, read out of
-        // CommonLibSSE's RE/A/ActorValues.h. The block is contiguous, 6 to 23.
-        //
-        // ⚠ Two of these are not called what you would guess: it is kArchery
-        // and not Marksman, and kSpeech and not Speechcraft. The names here are
-        // the ones a rules file writes, so they follow the game's UI where the
-        // enum does not.
         constexpr std::array<std::pair<std::string_view, std::uint32_t>, 18>
             kSkills{ { { "OneHanded", 6 },
                        { "TwoHanded", 7 },
@@ -35,18 +26,12 @@ namespace OS {
                        { "Restoration", 22 },
                        { "Enchanting", 23 } } };
 
-        // A value from a map, or zero. An ungathered skill and an unknown deed
-        // both fail closed: a rule naming something we never collected locks
-        // its colour rather than freeing it.
         template <class Map, class Key>
         std::uint32_t ValueOr0(const Map& a_map, const Key& a_key) {
             const auto it = a_map.find(a_key);
             return it == a_map.end() ? 0u : it->second;
         }
 
-        // Hex, with an OPTIONAL 0x prefix, because the header offers 0x2a12f as
-        // an authoring example and because xEdit shows form ids that way. The
-        // digit cap is applied AFTER the prefix so "0x0002A12F" fits.
         bool HexToU32(std::string_view a_text, std::uint32_t& a_out) {
             if (a_text.size() > 2 && a_text[0] == '0' &&
                 (a_text[1] == 'x' || a_text[1] == 'X')) {
@@ -84,10 +69,6 @@ namespace OS {
     }
 
     std::string_view SkillNameByAV(std::uint32_t a_av) {
-        // ⚠ THE SAME kSkills ARRAY SkillByName READS, which is the entire
-        // reason this function is in this file rather than beside the pane
-        // that needs it. The names are the ones a rules file writes, so the
-        // two directions cannot drift into disagreeing about what 8 is called.
         const auto it = std::find_if(
             kSkills.begin(), kSkills.end(),
             [&](const auto& p) { return p.second == a_av; });
@@ -114,11 +95,6 @@ namespace OS {
         case DyeCondKind::kLocationCleared:
             return a_world.locationsCleared.contains(a_cond.location);
         }
-        // ⚠ Unreachable for a valid enum, and REQUIRED: the plugin target
-        // compiles with /we4715, so a switch with no trailing return is a hard
-        // error there. Fails closed on a corrupt value, which matches the rest
-        // of the module. The exhaustiveness net is /w14062 in CMakePresets.json,
-        // not this line; see the build notes at the top of the plan.
         return false;
     }
 
@@ -144,15 +120,6 @@ namespace OS {
         if (name == "always") {
             c.kind = DyeCondKind::kAlways;
         } else if (name == "never") {
-            // ⚠ Deliberately NOT accepted from a file, but not because it
-            // withholds anything: a pack author can lock a dye anyway, since
-            // ANY unparseable clause ends at the same kNever. "horoscope" does
-            // it just as well.
-            //
-            // What the refusal buys is that every lock is COUNTED as a rejected
-            // rule and logged, instead of one spelling being a silent way to
-            // lock a colour; and that kNever keeps exactly one producer, so
-            // "how did this become kNever" has one answer.
             return false;
         } else if (name == "level") {
             c.kind = DyeCondKind::kLevel;
@@ -226,5 +193,4 @@ namespace OS {
         a_out = std::move(parsed);
         return true;
     }
-
 }  // namespace OS

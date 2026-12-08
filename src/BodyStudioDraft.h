@@ -7,7 +7,6 @@
 #include <ranges>
 
 namespace OS {
-
     [[nodiscard]] inline const char* BodyStudioCommitLabel(bool a_existingCustom) {
         return a_existingCustom ? "Save changes" : "Create custom preset";
     }
@@ -21,10 +20,7 @@ namespace OS {
                });
     }
 
-    // Empty body is an authoring seed, not a source-free preset. Preserve the
-    // resolved project identity and complete slider schema, then clear only the
-    // values and stable custom identity. That keeps runtime conversion and XML
-    // export data-driven for 3BA, UBE, HIMBO and future adapters.
+    // Empty body is an authoring seed, not a source-free preset
     [[nodiscard]] inline std::optional<BodyPreset> MakeEmptyBodyDraft(
         const BodyPreset& a_source) {
         if (!CanMakeEmptyBodyDraft(a_source)) return std::nullopt;
@@ -39,5 +35,4 @@ namespace OS {
         }
         return draft;
     }
-
 }  // namespace OS

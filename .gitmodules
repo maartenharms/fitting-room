@@ -2,3 +2,6 @@
 	path = extern/CommonLibSSE-NG
 	url = https://github.com/alandtse/CommonLibSSE-NG.git
 	branch = ng
+[submodule "src/FUCK"]
+	path = src/FUCK
+	url = https://github.com/Fuzzlesz/FUCK_API

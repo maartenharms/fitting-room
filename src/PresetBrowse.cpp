@@ -5,9 +5,7 @@
 #include <system_error>
 
 namespace OS::PresetBrowse {
-
     namespace {
-
         [[nodiscard]] std::string LowerCopy(std::string_view a_text) {
             std::string out;
             out.reserve(a_text.size());
@@ -26,7 +24,6 @@ namespace OS::PresetBrowse {
             return LowerCopy(a_text.substr(a_text.size() - a_suffix.size())) ==
                    LowerCopy(a_suffix);
         }
-
     }  // namespace
 
     std::filesystem::path PresetsDir() {
@@ -47,10 +44,6 @@ namespace OS::PresetBrowse {
 
     bool EnsureExportDirs() {
         std::error_code ec;
-        // create_directories on a folder that already exists is false with no
-        // error, so the answer comes from is_directory afterwards rather than
-        // from the return: "already there" and "just made" are both fine and
-        // only "still missing" is the failure this reports.
         for (const auto& dir :
              { ExportedDir(), ExportedMeshesDir(), ExportedTintsDir() }) {
             std::filesystem::create_directories(dir, ec);
@@ -64,15 +57,14 @@ namespace OS::PresetBrowse {
                                    bool a_skipFrPrefix) {
         std::vector<Entry> out;
         std::error_code    ec;
-        // The error_code overloads throughout: a missing folder (RaceMenu
-        // absent, or a rig that never exported) is an EMPTY list, never a
-        // throw into the draw loop.
         if (!std::filesystem::is_directory(a_dir, ec)) {
             return out;
         }
         std::vector<std::string> seenLower;
+        // Subfolders too, as preset packs keep theirs in folders by race and sex. A preset's name is its path under the folder,
+        // so it's found again by name
         for (const auto& file :
-             std::filesystem::directory_iterator(a_dir, ec)) {
+             std::filesystem::recursive_directory_iterator(a_dir, ec)) {
             if (ec) {
                 break;
             }
@@ -83,11 +75,11 @@ namespace OS::PresetBrowse {
             if (ext != ".jslot" && ext != ".slot") {
                 continue;
             }
-            const auto stem = file.path().stem().string();
+            const auto stem = file.path().lexically_relative(a_dir).replace_extension().string();
             if (stem.empty()) {
                 continue;
             }
-            if (a_skipFrPrefix && LowerCopy(stem).starts_with("fr_")) {
+            if (a_skipFrPrefix && LowerCopy(file.path().stem().string()).starts_with("fr_")) {
                 continue;
             }
             const auto lower = LowerCopy(stem);
@@ -111,9 +103,6 @@ namespace OS::PresetBrowse {
         }
         const auto last = a_name.find_last_not_of(" \t");
         a_name          = a_name.substr(first, last - first + 1);
-        // Every trailing extension layer, not just one: the measured pileup
-        // is six deep, and stripping a single layer would still let a paste
-        // of that name grow a seventh.
         for (;;) {
             if (EndsWithCi(a_name, ".nif")) {
                 a_name.erase(a_name.size() - 4);
@@ -144,5 +133,4 @@ namespace OS::PresetBrowse {
         }
         return base;
     }
-
 }  // namespace OS::PresetBrowse

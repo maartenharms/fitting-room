@@ -6,11 +6,8 @@
 #include <cstdint>
 
 namespace OS::PresetPreviewPolicy {
-
-    // Exported presets are intentionally retained when their source plugins
-    // disappear, so row visibility and row health are separate questions.
-    // Lore ownership remains a distinct save gate; it shares the established
-    // red warning treatment without being misreported as a missing dependency.
+    // Exported presets are intentionally retained when their source plugins disappear, so row visibility and row health
+    // are separate questions
     [[nodiscard]] inline constexpr bool HighlightPresetRow(
         bool a_exported, std::size_t a_missingDependencies,
         std::size_t a_unfitPieces, bool a_loreOwnershipIncomplete) {
@@ -19,11 +16,14 @@ namespace OS::PresetPreviewPolicy {
                 (a_missingDependencies != 0 || a_unfitPieces != 0));
     }
 
-    // Biped object indices, not editor-mask bits. Shield is armor object 9;
-    // weapons, staves and quivers occupy objects 32 through 41. This policy is
-    // transient while browsing Presets and is never serialized into an Outfit.
+    // Biped object indices, not editor-mask bits
     inline constexpr std::uint64_t kSuppressedBipedObjects =
         (1ull << kBitShield) | (0x3FFull << 32u);
+
+    [[nodiscard]] inline constexpr std::uint64_t PresetBrowsingSuppressedBipedObjects(
+        bool a_weaponsDrawn) {
+        return a_weaponsDrawn ? 0 : kSuppressedBipedObjects;
+    }
 
     // A follower mannequin hides unrelated real player weapons but leaves a
     // biped object visible when the follower outfit supplies that class's look.
@@ -44,13 +44,10 @@ namespace OS::PresetPreviewPolicy {
                 mask &= ~(1ull << BipedSlotForClass(cls));
             }
             if (SupportsHandOverrides(cls) && left) {
-                // Humanoid player off-hand/shield biped object. This is a
-                // preview-only mask; actual hand routing remains actor-race
-                // driven in the weapon loader.
+                // Humanoid player off-hand/shield biped object
                 mask &= ~(1ull << kBitShield);
             }
         }
         return mask;
     }
-
 }  // namespace OS::PresetPreviewPolicy

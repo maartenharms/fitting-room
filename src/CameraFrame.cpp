@@ -2,195 +2,252 @@
 
 #include "Settings.h"
 
-#include <atomic>
+#include "FUCK/FUCK_Camera.h"
 
 namespace OS::CameraFrame {
-
     namespace {
-
-        // ── State, and which thread owns each piece ──────────────────────────
-        //
-        // Requests arrive on the RENDER thread (the editor lives inside FLICK's
-        // Present hook). Every engine touch happens in a queued task on the MAIN
-        // thread. Nothing below resolves a handle or reads camera state outside
-        // that task, which is the rule MenuStudioApi already documents and which
-        // an earlier version of this file broke by resolving the subject at the
-        // call site.
-
-        // Bumped by EVERY request. A queued task carries the epoch it was born
-        // with and does nothing if the world has moved on.
-        //
-        // ⚠ THIS IS WHAT STOPS A RE-ASSERT LANDING AFTER A RELEASE. Without it
-        // the sequence "pick a follower, close the editor a frame later" can
-        // leave a stale Queue(subject) task behind a Queue(0) release task, and
-        // the camera ends up on the follower with nothing pending to correct it
-        // and the editor shut. That is the worst failure this feature has, and
-        // it is a plain ordering bug rather than anything exotic.
-        std::atomic<std::uint32_t> g_epoch{ 0 };
-
-        // The subject's reference FormID, published by the task once it has
-        // resolved, and read by Tick to know what to re-assert. Zero means "the
-        // camera is ours to give back", not "the player".
-        std::atomic<std::uint32_t> g_subject{ 0 };
-
-        // Whether we actually hold the camera. Set inside the task AFTER a
-        // successful write, never at request time: claiming it earlier meant a
-        // request that never resulted in a write still made the release stomp
-        // another mod's value on the way out.
-        std::atomic<bool> g_held{ false };
-
-        // What cameraTarget held before we first took it. Restoring THIS rather
-        // than forcing the player is the difference between correct and merely
-        // usually-correct: mounted, the engine puts the HORSE here (AE id 50821)
-        // and does not put it back until dismount. Main thread only, so a plain
-        // value is right; BSPointerHandle copies by value over a trivially
-        // copyable 32-bit member, so this calls into nothing.
-        RE::ActorHandle g_previous{};
-
-        // Re-assert cadence. Show Player In Inventory writes cameraTarget once
-        // at menu open rather than per frame, so a slow re-assert wins that race
-        // without turning this into a per-frame fight over a shared field.
-        constexpr int kReassertEvery = 30;
-        std::atomic<int> g_tick{ 0 };
-
-        // ── The only code that touches the engine ────────────────────────────
-
-        void Restore(RE::PlayerCamera* a_cam, bool a_log) {
-            if (!g_held.exchange(false, std::memory_order_relaxed)) {
-                return;  // never took it, so write nothing at all
+        class Client final : public FUCK::ICameraClient {
+        public:
+            // Another plugin ended it, so there's nothing left to drive
+            void OnCameraTakenOver() override {
+                held.store(false, std::memory_order_relaxed);
             }
-            a_cam->cameraTarget = g_previous;
-            const auto back = g_previous.get();
-            g_previous = RE::ActorHandle{};
-            if (a_log) {
-                spdlog::info("[frame] camera handed back to '{}'.",
-                             back ? back->GetName() : "(its previous target)");
+
+            std::atomic<bool> held{ false };
+        };
+
+        Client g_client;
+
+        // Main thread only, through Queue
+        RE::ActorHandle g_subject{};
+        std::string     g_partNode;
+        bool            g_sideView = false;
+        bool            g_appliedSideView = false;
+        float           g_partSize = 0.0f;
+        std::chrono::steady_clock::time_point g_lastTick{};
+        std::chrono::steady_clock::time_point g_reframeAt{};  // none while it's the epoch
+
+        // Long enough for the new pose to blend in, as the framing's measured from the pose as it stands
+        constexpr auto kReframeDelay = std::chrono::milliseconds(600);
+
+        std::string       g_appliedPart;  // what FLICK was last asked to frame
+        float             g_appliedSize = 0.0f;  // and how closely, as the head's shots share a node
+        std::atomic<bool> g_framingPart{ false };
+
+        // A model swapped on a measured part reads a stale size for a few frames before its own, so the framing waits for it
+        constexpr auto kModelSettleMin = std::chrono::milliseconds(50);
+        constexpr auto kModelSettleMax = std::chrono::milliseconds(400);
+        std::chrono::steady_clock::time_point g_modelHeldAt{};  // none while it's the epoch
+        float                                 g_modelRadius = -1.0f;
+
+        // How the player faced as the editor opened: the 3D, which a paused menu turns, and the heading, which a running one does
+        std::optional<RE::NiMatrix3> g_startRotate;
+        float                        g_startHeading = 0.0f;
+
+        // After the handover, so FLICK eases the camera from the editor's view rather than from a reset one
+        void TurnPlayerBack(RE::PlayerCharacter* a_player) {
+            auto* const root = a_player->Get3D(false);
+            if (!root || !g_startRotate) {
+                return;
+            }
+            if (a_player->data.angle.z != g_startHeading) {
+                a_player->data.angle.z = g_startHeading;
+                a_player->Update3DPosition(true);
+            }
+            root->local.rotate = *g_startRotate;
+            RE::NiUpdateData ctx;
+            root->Update(ctx);
+        }
+
+        float MeasuredRadius() {
+            const auto  subject = g_subject.get();
+            auto* const root    = subject ? subject->Get3D(false) : nullptr;
+            auto* const obj     = root && !g_appliedPart.empty() ? root->GetObjectByName(g_appliedPart) : nullptr;
+            return obj ? obj->worldBound.radius : -1.0f;
+        }
+
+        void LetGoOfModel() {
+            if (g_modelHeldAt != std::chrono::steady_clock::time_point{}) {
+                g_modelHeldAt = {};
+                FUCK::SetCameraFramingHeld(&g_client, false);
             }
         }
 
-        // Main thread. a_actor null means "give it back".
-        void ApplyResolved(RE::Actor* a_actor, std::uint32_t a_epoch, bool a_log) {
-            if (a_epoch != g_epoch.load(std::memory_order_relaxed)) {
-                return;  // superseded while queued
+        void Queue(std::function<void()> a_task) {
+            if (auto* tasks = SKSE::GetTaskInterface()) {
+                tasks->AddTask(std::move(a_task));
             }
-            auto* cam = RE::PlayerCamera::GetSingleton();
-            if (!cam) {
+        }
+
+        void ApplyPart(bool a_force = false) {
+            if (!g_client.held.load(std::memory_order_relaxed)) {
                 return;
             }
-            auto* const ptr = a_actor;
-            if (!ptr) {
-                Restore(cam, a_log);
-                g_subject.store(0, std::memory_order_relaxed);
+            const bool        part = Settings::GetSingleton().cameraFramePart && !g_partNode.empty();
+            const std::string want = part ? g_partNode : std::string{};
+            g_framingPart.store(part, std::memory_order_relaxed);
+            if (want == g_appliedPart && g_appliedSize == g_partSize && g_appliedSideView == g_sideView && !a_force) {
                 return;
             }
-            const RE::ActorHandle a_wanted = ptr->GetHandle();
-            // Loaded is not enough: an actor with no 3D is not on screen, and
-            // pointing the boom at her leaves the shot staring at nothing.
-            // Reachable mid-cell-load or straight through a load door.
-            //
-            // ⚠ LEAVE THE CAMERA ALONE HERE rather than asserting the player. An
-            // earlier version wrote the player in this branch, so the path whose
-            // entire purpose is "do not frame her" stomped another mod's value,
-            // and did it again on every re-assert while that target stayed
-            // selected.
-            if (!ptr->Get3D()) {
-                if (a_log) {
-                    spdlog::info("[frame] '{}' 0x{:08X} has no 3D yet - leaving the "
-                                 "camera as it is.",
-                                 ptr->GetName(), ptr->GetFormID());
+            g_appliedSideView = g_sideView;
+            g_appliedPart = want;
+            g_appliedSize = g_partSize;
+            FUCK::SetCameraPartFraming(&g_client, part ? want.c_str() : nullptr, g_partSize, part && g_sideView);
+        }
+
+        // a_turnBack: the player turned back to how the host menu showed them, as its camera eases back to its own start.
+        // FLICK only does that itself when the host turned them (SPII's Turn Character), and FLICK's reset would cut the camera
+        void End(bool a_turnBack = false) {
+            if (g_client.held.exchange(false, std::memory_order_relaxed)) {
+                auto* player = RE::PlayerCharacter::GetSingleton();
+                if (player && g_subject.get().get() != player) {
+                    FUCK::SetCameraSubject(&g_client, player);
                 }
+                LetGoOfModel();
+                FUCK::EndCameraSession(&g_client);
+                if (a_turnBack && player) {
+                    TurnPlayerBack(player);
+                }
+                spdlog::info("[camera] handed back.");
+            }
+            g_startRotate.reset();
+            g_subject = {};
+            g_appliedPart.clear();
+            g_appliedSize = 0.0f;
+            g_reframeAt   = {};
+            g_framingPart.store(false, std::memory_order_relaxed);
+        }
+
+        void Start() {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            if (!player || !player->Get3D() || !FUCK::IsCameraSubject(player)) {
+                spdlog::info("[camera] no camera to carry on, so it's left alone.");
                 return;
             }
-            if (!g_held.exchange(true, std::memory_order_relaxed)) {
-                g_previous = cam->cameraTarget;  // first take: remember the real value
-            }
-            g_subject.store(ptr->GetFormID(), std::memory_order_relaxed);
+            using F = FUCK::CameraSessionFlags;
+            FUCK::CameraSessionOptions options;
+            options.client = &g_client;
+            options.context = "Fitting Room";
+            options.base = FUCK::CameraBase::kThirdPerson;
+            options.subject = player;
+            options.flags = F::kContinueView | F::kResumable | F::kNoKeyboard | F::kRunPhysics | F::kRunEffects | F::kFaceCamera |
+                            F::kHoldHeadStill | F::kHideObstructions;
+            options.startFramed = true;
+            options.framingRect = { 0.35f, 0.05f, 0.95f };
 
-            if (const auto before = cam->cameraTarget.get(); before && before.get() == ptr) {
-                return;  // already ours; writing again observes nothing
+            g_subject      = player->GetHandle();
+            g_startRotate  = player->Get3D(false)->local.rotate;
+            g_startHeading = player->data.angle.z;
+            if (!FUCK::BeginCameraSession(options)) {
+                g_subject = {};
+                spdlog::warn("[camera] FLICK wouldn't carry on the camera.");
+                return;
             }
-            cam->cameraTarget = a_wanted;
-
-            // The readback, not the write. Whether the field HOLDS what we put
-            // in it is the entire open question, because three other mods write
-            // it and one of them owns SmoothCam for the menu's lifetime.
-            const auto back = cam->cameraTarget.get();
-            const bool held = back && back.get() == ptr;
-            if (a_log || !held) {
-                spdlog::info("[frame] retargeted to '{}' 0x{:08X}; readback names "
-                             "'{}' - {}.",
-                             ptr->GetName(), ptr->GetFormID(),
-                             back ? back->GetName() : "(none)",
-                             held ? "held" : "STOMPED");
-            }
+            g_client.held.store(true, std::memory_order_relaxed);
+            g_lastTick = std::chrono::steady_clock::now();
+            ApplyPart();
         }
-
-        // Both queue helpers resolve INSIDE the task. Nothing here dereferences
-        // a handle or a form id on the calling (render) thread.
-        void QueueHandle(RE::ActorHandle a_wanted, bool a_log) {
-            const std::uint32_t epoch = g_epoch.fetch_add(1, std::memory_order_relaxed) + 1;
-            if (auto* task = SKSE::GetTaskInterface()) {
-                task->AddTask([a_wanted, epoch, a_log] {
-                    const auto ptr = a_wanted.get();
-                    ApplyResolved(ptr ? ptr.get() : nullptr, epoch, a_log);
-                });
-            }
-        }
-
-        void QueueById(std::uint32_t a_formID, bool a_log) {
-            const std::uint32_t epoch = g_epoch.fetch_add(1, std::memory_order_relaxed) + 1;
-            if (auto* task = SKSE::GetTaskInterface()) {
-                task->AddTask([a_formID, epoch, a_log] {
-                    auto* form = a_formID ? RE::TESForm::LookupByID(a_formID) : nullptr;
-                    ApplyResolved(form ? form->As<RE::Actor>() : nullptr, epoch, a_log);
-                });
-            }
-        }
-
     }  // namespace
 
-    void SetSubject(RE::ActorHandle a_actor) {
-        // The kill switch is checked on the way IN only, so a user who turns it
-        // off mid-session still gets the release below for whatever is held.
-        if (!Settings::GetSingleton().cameraFrameTarget) {
-            return;
+    void Begin(RE::ActorHandle a_subject) {
+        Queue([a_subject] {
+            End();
+            Start();
+            if (a_subject) {
+                // The follower the editor opened on, as it would switch to
+                const auto actor = a_subject.get();
+                if (actor && actor->Get3D() && g_client.held.load(std::memory_order_relaxed)) {
+                    g_subject = actor->GetHandle();
+                    FUCK::SetCameraSubject(&g_client, actor.get());
+                }
+            }
+        });
+    }
+
+    void SetSubject(RE::ActorHandle a_subject) {
+        Queue([a_subject] {
+            if (!g_client.held.load(std::memory_order_relaxed)) {
+                return;
+            }
+            const auto shown = a_subject.get();
+            RE::Actor* const actor = shown ? shown.get() : RE::PlayerCharacter::GetSingleton();
+            if (!actor || !actor->Get3D() || g_subject.get().get() == actor) {
+                return;
+            }
+            g_subject = actor->GetHandle();
+            FUCK::SetCameraSubject(&g_client, actor);
+            ApplyPart(!g_appliedPart.empty());
+        });
+    }
+
+    void SetPart(const std::string& a_node, float a_size, bool a_sideView) {
+        Queue([a_node, a_size, a_sideView] {
+            if (g_partNode == a_node && g_partSize == a_size && g_sideView == a_sideView) {
+                return;
+            }
+            g_partNode = a_node;
+            g_partSize = a_size;
+            g_sideView = a_sideView;
+            ApplyPart();
+        });
+    }
+
+    bool FramingPart() { return g_framingPart.load(std::memory_order_relaxed); }
+
+    void HoldForModelSwap() {
+        Queue([] {
+            if (!g_client.held.load(std::memory_order_relaxed) || g_appliedPart.empty() || g_appliedSize > 0.0f) {
+                return;
+            }
+            if (g_modelHeldAt == std::chrono::steady_clock::time_point{}) {
+                FUCK::SetCameraFramingHeld(&g_client, true);
+            }
+            g_modelHeldAt = std::chrono::steady_clock::now();
+            g_modelRadius = MeasuredRadius();
+        });
+    }
+
+    void ReframeSoon() {
+        if (g_client.held.load(std::memory_order_relaxed)) {
+            g_reframeAt = std::chrono::steady_clock::now() + kReframeDelay;
         }
-        g_tick.store(0, std::memory_order_relaxed);
-        // The handle travels by value and resolves inside the task. A handle
-        // also FAILS SAFE across a game load, which is why the request carries
-        // one even though the re-assert has to fall back to a form id.
-        QueueHandle(a_actor, true);
     }
 
     void Tick() {
-        if (g_subject.load(std::memory_order_relaxed) == 0) {
+        if (!g_client.held.load(std::memory_order_relaxed)) {
             return;
         }
-        // Honour the kill switch mid-session rather than only at the request.
-        // Turning it off should hand the camera back, not merely stop taking it
-        // again next time.
-        if (!Settings::GetSingleton().cameraFrameTarget) {
-            Release();
-            return;
-        }
-        const int n = g_tick.fetch_add(1, std::memory_order_relaxed) + 1;
-        if (n % kReassertEvery != 0) {
-            return;
-        }
-        // Log only the first re-assert after a change: a held camera stays
-        // silent, a stomped one always logs (ApplyResolved forces it), and the
-        // logger flushes every line.
-        QueueById(g_subject.load(std::memory_order_relaxed), n == kReassertEvery);
+        Queue([] {
+            const auto now = std::chrono::steady_clock::now();
+            const float dt = std::chrono::duration<float>(now - g_lastTick).count();
+            g_lastTick = now;
+            if (g_reframeAt != std::chrono::steady_clock::time_point{} && now >= g_reframeAt) {
+                g_reframeAt = {};
+                ApplyPart(true);  // the same part or none, which frames afresh, eased
+            }
+            if (g_modelHeldAt != std::chrono::steady_clock::time_point{}) {
+                const float radius = MeasuredRadius();
+                const auto  held   = now - g_modelHeldAt;
+                if (held < kModelSettleMin) {
+                    g_modelRadius = radius;
+                } else if (std::abs(radius - g_modelRadius) > 0.5f || held >= kModelSettleMax) {
+                    spdlog::debug("[camera] the swapped model settled at radius {:.1f} after {} ms", radius,
+                                 std::chrono::duration_cast<std::chrono::milliseconds>(held).count());
+                    LetGoOfModel();
+                }
+            }
+            FUCK::UpdateCamera(&g_client, std::clamp(dt, 0.0f, 0.1f));
+        });
     }
 
-    void Release() {
-        g_subject.store(0, std::memory_order_relaxed);
-        g_tick.store(0, std::memory_order_relaxed);
-        // Always queue, and let the task decide. Bumping the epoch here is what
-        // kills any re-assert still in flight.
-        QueueById(0, true);
+    void Release(bool a_turnBack) {
+        Queue([a_turnBack] {
+            End(a_turnBack);
+            g_partNode.clear();
+            g_partSize = 0.0f;
+            g_sideView = false;
+        });
     }
 
-    bool Held() { return g_held.load(std::memory_order_relaxed); }
-
+    bool Held() { return g_client.held.load(std::memory_order_relaxed); }
 }  // namespace OS::CameraFrame

@@ -1,6 +1,3 @@
-// Dye unlock tests. No SKSE, no engine: the earned set, the Seamstone charge
-// and the deed counters are one record with a wire format, and all of it is
-// provable without a save.
 #include "DyeUnlocks.h"
 
 #include <cstdio>
@@ -18,7 +15,7 @@ using namespace OS;
 
 int main() {
     {  // the record round trips all three pieces, and an id the palette no
-       // longer knows is KEPT rather than pruned: uninstalling a dye pack must
+       // longer knows is kept rather than pruned: uninstalling a dye pack must
        // hide its colours, not spend the progression that earned them
         DyeUnlockSet set;
         CHECK(!set.Has("eso:obsidian-black"));
@@ -50,7 +47,7 @@ int main() {
         CHECK(!wrongVersion.Decode(bytes, kDyeUnlockVersion + 1));
     }
 
-    {  // a truncated record is refused WHOLE rather than half applied, so a
+    {  // a truncated record is refused whole rather than half applied, so a
        // corrupt co-save cannot leave a character with someone else's colours
         DyeUnlockSet set;
         CHECK(set.Add("eso:void-pitch"));
@@ -84,35 +81,21 @@ int main() {
         CHECK(set.AddCharge(400, 1000) == 100u);   // 900 -> 1000, only 100 fit
         CHECK(set.Charge() == 1000u);
 
-        // ⚠ ADDING CHARGE MUST NEVER REDUCE IT. A stone already over the cap is
-        // ordinary: iSeamstoneCapacity is a user editable INI key and lowering
-        // it is a normal way to make the economy harsher. min(charge + amount,
-        // cap) would turn this petty gem into a 3000 charge loss.
         set.SetCharge(4000);
         CHECK(set.AddCharge(25, 1000) == 0u);
-        CHECK(set.Charge() == 4000u);   // refused, NOT clamped down
+        CHECK(set.Charge() == 4000u);   // refused, not clamped down
 
-        // exactly at the cap is the same case
         set.SetCharge(1000);
         CHECK(set.AddCharge(25, 1000) == 0u);
         CHECK(set.Charge() == 1000u);
 
-        // and a u32 near the ceiling still cannot wrap
         set.SetCharge(4294967290u);
         CHECK(set.AddCharge(400, 4294967295u) == 5u);   // only 5 fit before the ceiling
         CHECK(set.Charge() == 4294967295u);
     }
 
-    {  // ⚠ ANYTHING REACHABLE THROUGH THE PUBLIC API MUST ROUND TRIP. Encode
-       // writes the true length of what it holds, so a cap enforced only on
-       // the read side lets the object emit bytes it cannot read back, and
-       // because Decode is all or nothing that kills the WHOLE record: every
-       // other colour, the charge and the deeds with it.
+    {  // Anything reachable through the public API must round trip. Encode
         DyeUnlockSet set;
-        // 300 is chosen to sit above kMaxStrLen, which is 256. If that cap ever
-        // moves these two lines are the tripwire, and a cap raise is a format
-        // change requiring a kDyeUnlockVersion bump: see the comment beside the
-        // caps in DyeUnlocks.cpp before touching either.
         CHECK(!set.Add(std::string(300, 'x')));   // over kMaxStrLen: refused at Add
         CHECK(set.Add("eso:normal"));
         set.BumpDeed(std::string(300, 'y'), 5);   // same
@@ -127,12 +110,7 @@ int main() {
         CHECK(back.Deed("channelsDyed") == 7u);
     }
 
-    {  // ⚠ THE COUNT CAPS ARE PART OF THE WIRE FORMAT, and they are pinned here
-       // as literals ON PURPOSE. Raising kMaxUnlocks or kMaxDeeds in
-       // DyeUnlocks.cpp fails this block, which is the point: a cap raise is a
-       // format change needing a kDyeUnlockVersion bump, and it must not be
-       // reachable by editing one number in one file. The size static_assert
-       // beside those caps holds the other half of the same decision.
+    {  // The count caps are part of the wire format, and they are pinned here
         DyeUnlockSet set;
         bool         lastAccepted = true;
         for (int i = 0; i < 2049; ++i) {
@@ -140,9 +118,6 @@ int main() {
         }
         CHECK(!lastAccepted);        // the one past the cap was refused
         CHECK(set.Size() == 2048);
-        // an id already held still reports true AT the cap. Only new ids are
-        // refused, or a full palette would start failing to re-confirm colours
-        // the player has already earned.
         CHECK(set.Add("id0"));
         CHECK(set.Size() == 2048);
 
@@ -152,15 +127,11 @@ int main() {
         }
         CHECK(deeds.Deed("deed63") == 1u);   // the last one under the cap got in
         CHECK(deeds.Deed("deed64") == 0u);   // the one past it did not
-        deeds.BumpDeed("deed0", 4);          // an EXISTING deed still bumps at the cap
+        deeds.BumpDeed("deed0", 4);          // an existing deed still bumps at the cap
         CHECK(deeds.Deed("deed0") == 5u);
     }
 
-    {  // a record whose count is over the cap is refused WHOLE, not trimmed.
-       // This is the rollback door the cap comment in DyeUnlocks.cpp describes:
-       // a future build that raises kMaxDeeds writes a legitimate v1 record an
-       // older build cannot read, and the older build does not lose the extra
-       // deeds, it loses the charge and every colour in the same record.
+    {  // a record whose count is over the cap is refused whole, not trimmed.
         std::vector<std::byte> bytes;
         const auto             u32 = [&bytes](std::uint32_t a_v) {
             for (int i = 0; i < 4; ++i) {
@@ -189,9 +160,6 @@ int main() {
     }
 
     {  // trailing bytes are refused. This is the net that catches a botched
-       // version bump: someone appends a v2 field and forgets the read branch,
-       // and without this a v1 decoder accepts the record, drops the field,
-       // and writes it back truncated.
         DyeUnlockSet set;
         CHECK(set.Add("eso:void-pitch"));
         auto bytes = set.Encode();
@@ -201,10 +169,7 @@ int main() {
         CHECK(!back.Decode(bytes, kDyeUnlockVersion));
     }
 
-    {  // the version is a RANGE, not equality. A v1 record must still load
-       // when kDyeUnlockVersion moves on, or bumping it silently destroys
-       // every existing player's charge and deeds. Only a record from a
-       // NEWER build than ours is refused.
+    {  // the version is a range, not equality. A v1 record must still load
         DyeUnlockSet set;
         CHECK(set.Add("eso:void-pitch"));
         set.SetCharge(250);
@@ -218,24 +183,9 @@ int main() {
         CHECK(!zero.Decode(bytes, 0));                        // never written
         DyeUnlockSet future;
         CHECK(!future.Decode(bytes, kDyeUnlockVersion + 1));  // a downgrade
-
-        // ⚠ The runtime checks above cannot actually tell a range from an
-        // equality while kDyeUnlockVersion is 1, because "a v1 record under a
-        // v2 build" is unconstructible. The static_asserts on
-        // DyeVersionLoadable in the header are what pin that, and they fail at
-        // COMPILE time against an equality. These stay because they document
-        // the rule where it is used.
     }
 
-    {  // ⚠ A REAL v1 RECORD, BYTE FOR BYTE. NEVER regenerate this from
-       // Encode(): its entire job is to fail when Encode's layout drifts, and
-       // every other test in this file would stay green through exactly that
-       // change, because they all derive their bytes from Encode.
-       //
-       // The version range protects the version NUMBER, not the layout. Swap
-       // charge and deedCount, both u32, and a record with charge 0 and no
-       // deeds still decodes with the meanings exchanged. Once a release
-       // ships, this layout is frozen whether or not anything asserts it.
+    {  // A real v1 record, byte for byte. Never regenerate this from
         static constexpr unsigned char kV1[] = {
             0x01, 0, 0, 0,                                     // one unlock
             0x0E, 0, 0, 0,                                     // id length 14
@@ -301,11 +251,7 @@ int main() {
         CHECK(set.Charge() == 4000u);
     }
 
-    {  // ChargeRoomFor is what the recharge shows the player BEFORE it eats the
-       // soul gem, so it has to answer exactly what AddCharge will then do.
-       // They share a body today; this holds the line if that ever stops being
-       // true, which is the edit that would tell someone a Grand soul fits and
-       // then swallow it.
+    {  // ChargeRoomFor is what the recharge shows the player before it eats the
         const std::uint32_t charges[] = { 0u, 1u, 999u, 1000u, 1001u, 4000u,
                                           4294967290u, 4294967295u };
         const std::uint32_t amounts[] = { 0u, 1u, 25u, 400u, 3000u, 4294967295u };
@@ -316,7 +262,7 @@ int main() {
                     DyeUnlockSet probe;
                     probe.SetCharge(c);
                     const auto predicted = probe.ChargeRoomFor(a, cap);
-                    // ⚠ Read the charge BEFORE the call: AddCharge moves it.
+                    // Read the charge before the call: AddCharge moves it.
                     const auto before  = probe.Charge();
                     const auto applied = probe.AddCharge(a, cap);
                     CHECK(predicted == applied);
@@ -337,7 +283,7 @@ int main() {
         CHECK(quiet.Charge() == 250u);
     }
 
-    {  // a zero length id or deed name is refused on the way IN, so Decode
+    {  // a zero length id or deed name is refused on the way in, so Decode
        // must refuse one too rather than being a second constructor that
        // skips the invariants
         DyeUnlockSet set;
@@ -369,7 +315,7 @@ int main() {
         CHECK(back.Has("eso:survivor"));
     }
 
-    {  // the singleton hands out the same instance, and Snapshot is a COPY
+    {  // the singleton hands out the same instance, and Snapshot is a copy
         DyeUnlocks::With([](DyeUnlockSet& a_set) {
             a_set.Clear();
             CHECK(a_set.Add("eso:live"));

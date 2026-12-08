@@ -37,14 +37,11 @@ int main() {
     }
 
     {  // Half strength lands halfway, rounded to nearest rather than truncated.
-       // 255 is 127 above the neutral; half of 127 is 63.5, which rounds to 64.
         CHECK(ApplyDyeStrength(255, 128) == 192);
-        // 0 is 128 below; half of 128 is exactly 64.
         CHECK(ApplyDyeStrength(0, 128) == 64);
     }
 
     {  // Symmetric about the neutral: equal distance above and below weakens by
-       // the same amount. This is what the rounding rule buys.
         for (int d = 1; d <= 127; ++d) {
             const auto up   = ApplyDyeStrength(static_cast<std::uint8_t>(128 + d), 128);
             const auto down = ApplyDyeStrength(static_cast<std::uint8_t>(128 - d), 128);

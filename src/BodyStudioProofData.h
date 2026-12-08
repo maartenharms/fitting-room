@@ -8,7 +8,6 @@
 #include <vector>
 
 namespace OS::BodyStudioProofData {
-
     enum class Family {
         k3BA,
         kUBE,
@@ -47,9 +46,7 @@ namespace OS::BodyStudioProofData {
                                               std::string_view a_slider,
                                               float a_bodySlidePercent);
 
-    // Parse every exact-name match from one BodySlide SliderPresets document.
-    // The public shape makes the OBody-equivalence math unit-testable without
-    // Skyrim or a live mod manager VFS.
+    // Parse every exact-name match from one BodySlide SliderPresets document
     [[nodiscard]] std::vector<Preset> ParseMatches(std::string_view a_xml,
                                                    std::string_view a_name,
                                                    std::string& a_error);
@@ -60,5 +57,4 @@ namespace OS::BodyStudioProofData {
 
     [[nodiscard]] std::vector<RaceMenuMorphApi::MorphValue> BuildPlan(
         const Preset& a_preset, float a_actorWeightPercent);
-
 }  // namespace OS::BodyStudioProofData

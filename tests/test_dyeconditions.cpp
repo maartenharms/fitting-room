@@ -18,10 +18,6 @@ static int g_failures = 0;
 using namespace OS;
 
 int main() {
-    // ---- locationCleared ---------------------------------------------------
-    // ⚠ CLEARED IS A SET MEMBERSHIP AND FAILS CLOSED. A location the bridge
-    // could not resolve is simply absent, and absent must read as not cleared:
-    // unknown never passes for done, which is the same rule the quest arm keeps.
     {
         using namespace OS;
         DyeWorldState world;
@@ -32,20 +28,17 @@ int main() {
         cleared.location = QuestRef{ "Skyrim.esm", 0x018EF7u };
         CHECK(Satisfied(cleared, world));
 
-        // A different location in the same plugin is a different lock.
         DyeCondition other;
         other.kind     = DyeCondKind::kLocationCleared;
         other.location = QuestRef{ "Skyrim.esm", 0x018EF8u };
         CHECK(!Satisfied(other, world));
 
-        // The same local id in another plugin is also a different lock, which
-        // is the whole reason the ref carries a plugin.
         DyeCondition elsewhere;
         elsewhere.kind     = DyeCondKind::kLocationCleared;
         elsewhere.location = QuestRef{ "Dawnguard.esm", 0x018EF7u };
         CHECK(!Satisfied(elsewhere, world));
 
-        // ⚠ A CLEARED LOCATION IS NOT A COMPLETED QUEST. The two sets are
+        // A cleared location is not a completed quest. The two sets are
         // separate, so a rule naming one must never be satisfied by the other.
         DyeCondition asQuest;
         asQuest.kind  = DyeCondKind::kQuest;
@@ -65,9 +58,6 @@ int main() {
         DyeCondition always;
         CHECK(Satisfied(always, w));  // kAlways is the default
 
-        // kNever is what a rejected rule becomes. Nothing satisfies it, and
-        // that is the whole point: a rule the loader could not parse must LOCK
-        // its dye, because unlocks are sticky and wrongly freed is permanent.
         DyeCondition never;
         never.kind = DyeCondKind::kNever;
         CHECK(!Satisfied(never, w));
@@ -122,7 +112,7 @@ int main() {
         CHECK(!Satisfied(unknownDeed, w));
     }
 
-    {  // an array is an AND, and an empty array is satisfied: no rule means no
+    {  // an array is an and, and an empty array is satisfied: no rule means no
        // obstacle, which is what makes "always" the fallback for a pack that
        // never opted into an economy
         DyeWorldState w;
@@ -145,8 +135,8 @@ int main() {
     {  // SkillByName covers all eighteen and refuses anything else
         CHECK(SkillByName("OneHanded") == 6u);    // first of the block
         CHECK(SkillByName("Enchanting") == 23u);  // last of the block
-        CHECK(SkillByName("Archery") == 8u);      // NOT Marksman
-        CHECK(SkillByName("Speech") == 17u);      // NOT Speechcraft
+        CHECK(SkillByName("Archery") == 8u);      // Not Marksman
+        CHECK(SkillByName("Speech") == 17u);      // Not Speechcraft
         CHECK(!SkillByName("Marksman").has_value());
         CHECK(!SkillByName("smithing").has_value());  // case sensitive
         CHECK(!SkillByName("").has_value());
@@ -173,7 +163,7 @@ int main() {
         Json::Value q;
         q["type"]   = "quest";
         q["plugin"] = "Skyrim.esm";
-        q["formId"] = "0002A12F";     // a STRING: hex, and jsoncpp has no hex int
+        q["formId"] = "0002A12F";     // a string: hex, and jsoncpp has no hex int
         CHECK(ConditionFromJson(q, c));
         CHECK(c.kind == DyeCondKind::kQuest);
         CHECK(c.quest.plugin == "Skyrim.esm");
@@ -205,7 +195,7 @@ int main() {
         CHECK(c.kind == DyeCondKind::kAlways);
     }
 
-    {  // untrusted input is DROPPED, never guessed. A rule that half parses
+    {  // untrusted input is dropped, never guessed. A rule that half parses
        // would silently lock or unlock a colour, and both are worse than
        // refusing the entry.
         DyeCondition c;
@@ -240,7 +230,6 @@ int main() {
         noDeed["min"]  = 3;
         CHECK(!ConditionFromJson(noDeed, c));
 
-        // Present but EMPTY is not the same as absent, and both are refused.
         Json::Value emptyPlugin;
         emptyPlugin["type"]   = "quest";
         emptyPlugin["plugin"] = "";
@@ -260,10 +249,6 @@ int main() {
         longHex["formId"] = "0x0002A12FF";
         CHECK(!ConditionFromJson(longHex, c));
 
-        // ⚠ "never" is refused from a FILE, so the loader is its only
-        // producer. That does not withhold the lock, since any unparseable
-        // clause reaches kNever anyway; it makes every lock arrive counted and
-        // logged rather than through one silently privileged spelling.
         Json::Value never;
         never["type"] = "never";
         CHECK(!ConditionFromJson(never, c));
@@ -271,8 +256,8 @@ int main() {
         CHECK(!ConditionFromJson(Json::Value("level"), c));  // not an object
     }
 
-    {  // a bad entry drops itself and takes the whole RULE with it. This is the
-       // one place a partial parse is not survivable: half of an AND is a
+    {  // a bad entry drops itself and takes the whole rule with it. This is the
+       // one place a partial parse is not survivable: half of an and is a
        // weaker rule than was written, so a typo would hand out a rare colour.
         Json::Value arr(Json::arrayValue);
         Json::Value good;
@@ -292,21 +277,11 @@ int main() {
         CHECK(ConditionsFromJson(allGood, out));
         CHECK(out.size() == 1);
 
-        // ⚠ An EMPTY array parses and yields an empty rule, which AllSatisfied
-        // reads as satisfied, which means FREE. That is a load bearing
-        // semantic: "dyes": { "eso:foo": [] } is how a rules file says "this
-        // one is deliberately free". Pinned here because nothing else proves
-        // it and a later refactor could quietly make it a rejection.
         Json::Value emptyArr(Json::arrayValue);
         CHECK(ConditionsFromJson(emptyArr, out));
         CHECK(out.empty());
         CHECK(AllSatisfied(out, DyeWorldState{}));
 
-        // Not an array at all is refused, and CLEARS whatever the caller had.
-        // ⚠ That differs from ConditionFromJson, which leaves its out-param
-        // alone on failure. Two functions one letter apart with opposite
-        // contracts, both documented in the header; pinned here so neither
-        // drifts onto the other's behaviour unnoticed.
         out.push_back(DyeCondition{});
         CHECK(out.size() == 1);
         CHECK(!ConditionsFromJson(Json::Value("nope"), out));

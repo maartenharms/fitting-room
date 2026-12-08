@@ -9,7 +9,6 @@
 #include <string>
 
 namespace OS::RecentMods {
-
     namespace {
         const auto kDir  = BuildChannel::DataRoot();
         const auto kFile = BuildChannel::DataPath("known_plugins.txt");
@@ -68,8 +67,6 @@ namespace OS::RecentMods {
                 }
             }
         }
-        // Persist THIS launch's set as the new baseline - current plugins only,
-        // so a removed-then-readded mod correctly flags new again later.
         std::error_code ec;
         std::filesystem::create_directories(kDir, ec);
         if (std::ofstream out{ kFile, std::ios::trunc }) {
@@ -88,5 +85,4 @@ namespace OS::RecentMods {
         std::scoped_lock l(g_mutex);
         return g_newCount;
     }
-
 }  // namespace OS::RecentMods

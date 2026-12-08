@@ -10,9 +10,6 @@ namespace OS::MenuHandlerVtable {
         // them a MotionGestureEvent and a SixaxisEvent; both are declined.
         bool DeclineEvent(RE::MenuEventHandler*, void*) { return false; }
 
-        // One rebuilt table per handler object, in storage the game can never
-        // outlive. Two handlers exist today; the pool says so should a third
-        // arrive without a row.
         struct Table {
             std::array<void*, 8> slots{};
         };

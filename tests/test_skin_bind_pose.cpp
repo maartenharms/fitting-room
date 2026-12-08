@@ -19,18 +19,6 @@ static bool Near(float a_lhs, float a_rhs, float a_tol = 0.001f) {
     return std::fabs(a_lhs - a_rhs) <= a_tol;
 }
 
-// ⚠⚠ THE NUMBERS BELOW ARE MEASURED, NOT INVENTED. They come off the two files
-// the 2026-08-20 field report named, read with tools/nif_bindpose.py:
-//
-//   practical_pirate_male_1.nif   23 bones and 21 bones, every one of them
-//                                 boneWorld * skinToBone = (0, -1.547, 120.344),
-//                                 translation spread 0.0083
-//   practical_pirate_1.nif        six shapes, every bone the identity, including
-//                                 a 39-bone SMP skirt chain
-//
-// and the vertex extents come from tools/nif_bounds.py on the same files. A test
-// written from a plan rather than from the files would have passed against the
-// wrong arithmetic just as happily.
 constexpr float kMaleOffsetY = -1.547f;
 constexpr float kMaleOffsetZ = 120.344f;
 constexpr float kMaleSpread  = 0.0083f;
@@ -63,17 +51,12 @@ int main() {
         CHECK(Near(lift.translate[2], kMaleOffsetZ));
         CHECK(Near(lift.translate[1], kMaleOffsetY));
 
-        // Rotation has to actually turn the inner translation, or a bone with a
-        // rotated bind would be corrected along the wrong axis. A quarter turn
-        // about z sends +x to +y.
         S::Transform quarterTurn{};
         quarterTurn.rotate = { 0.0f, -1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f };
         const auto turned = S::Compose(quarterTurn, Translated(5.0f, 0.0f, 0.0f));
         CHECK(Near(turned.translate[0], 0.0f));
         CHECK(Near(turned.translate[1], 5.0f));
 
-        // Scale multiplies through to the inner translation, not just to the
-        // scale field.
         S::Transform doubled{};
         doubled.scale      = 2.0f;
         const auto scaled  = S::Compose(doubled, Translated(0.0f, 0.0f, 10.0f));
@@ -86,7 +69,6 @@ int main() {
         CHECK(S::IsIdentity(S::Transform{}));
         CHECK(S::IsIdentity(Translated(0.0f, 0.0f, 0.005f)));
         CHECK(!S::IsIdentity(Translated(0.0f, 0.0f, 0.02f)));
-        // The measured correction must never read as "nothing to do".
         CHECK(!S::IsIdentity(Translated(0.0f, kMaleOffsetY, kMaleOffsetZ)));
 
         S::Transform bigScale{};
@@ -132,15 +114,6 @@ int main() {
 
     // ---- the mannequin, which is the reason this declines at all ----------
     {
-        // ⚠⚠ THIS IS THE REGRESSION THE DECLINE EXISTS TO PREVENT, and it was
-        // caught by measuring before building rather than by a broken card.
-        // The HIMBO body this rig uses for the mannequin (malebody_1.nif) has
-        // 31 bones whose products do NOT agree: y runs -2.159..0.003 and z runs
-        // -0.000..3.539, a spread of 3.5392. Its vertices are nonetheless
-        // correct, because what the engine draws is the WEIGHTED SUM and that
-        // comes out at the bind pose even where the individual products do not.
-        // Correcting it by the first bone's product would have moved the
-        // mannequin on every card in the app.
         std::vector<S::Transform> himbo(31, S::Transform{});
         himbo[7]  = Translated(0.001f, -2.159f, 0.0f);
         himbo[19] = Translated(0.0f, 0.003f, 3.539f);
@@ -150,16 +123,13 @@ int main() {
         CHECK(decision.bones == 31);
         CHECK(decision.spread.translation > 3.5f);
 
-        // The two files sit either side of the threshold by a wide margin, so
-        // the number is not balanced on a knife edge: 0.0083 accepted,
-        // 3.5392 declined, the bar at 0.50.
         CHECK(kMaleSpread * 10.0f < S::kTranslationEpsilon);
         CHECK(decision.spread.translation > S::kTranslationEpsilon * 5.0f);
     }
 
     // ---- a file whose bones really are posed ------------------------------
     {
-        // ⚠ THE DECLINE IS THE FEATURE. Bones that disagree mean no single
+        // The decline is the feature. Bones that disagree mean no single
         // transform is right, and the first bone's product is not a safe guess.
         std::vector<S::Transform> posed{
             Translated(0.0f, 0.0f, 120.344f),

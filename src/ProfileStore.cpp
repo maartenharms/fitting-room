@@ -12,7 +12,6 @@
 #include <set>
 
 namespace OS {
-
     namespace {
         constexpr std::uintmax_t kMaxProfileBytes = 1024u * 1024u;
 
@@ -176,9 +175,6 @@ namespace OS {
         std::filesystem::path target;
         if (const auto existing = Find(profile.name)) {
             if (!existing->rewritable) {
-                // Every known block in that file failed to parse, so what
-                // this build holds is not the file's content. Writing would
-                // flatten a broken-but-newer file into an empty one.
                 a_error = "refusing to rewrite '" +
                           existing->file.filename().string() +
                           "': its blocks failed to parse";
@@ -279,5 +275,4 @@ namespace OS {
         Load();
         return true;
     }
-
 }  // namespace OS

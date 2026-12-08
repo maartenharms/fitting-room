@@ -1,36 +1,27 @@
 #include "Overlay1P.h"
 
-#include "LegacyGeometry.h"  // the template's shader and alpha refs, measured
+#include "LegacyGeometry.h"
 #include "NifModelLoader.h"  // the template load, through BSResourceNiBinaryStream
 #include "OverlayApi.h"      // Layers, Available, PushNodeProperties
 #include "OverlayPlan.h"     // Location
 #include "VersionCheck.h"    // IdOk, membership rather than "REL gave me an address"
 
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace OS::Overlay1P {
-
     namespace {
-
-        // skee's own template meshes, verbatim from its OverlayInterface.h
-        // (BODY_MESH and HAND_MESH). They ship inside RaceMenu.bsa, so the load
-        // has to go through BSResourceNiBinaryStream: an archived file is
-        // invisible to std::filesystem (filesystem-exists-is-blind-to-archives).
         constexpr const char* kBodyMesh =
             "meshes\\actors\\character\\character assets\\body_overlay.nif";
         constexpr const char* kHandMesh =
             "meshes\\actors\\character\\character assets\\hands_overlay.nif";
+        // FEET_MESH, the third of skee's templates. Only the third person root
+        // ever wants it: the first person renders no feet.
+        constexpr const char* kFeetMesh =
+            "meshes\\actors\\character\\character assets\\feet_overlay.nif";
 
-        // The engine's instantiate-a-template deep clone: a stack
-        // NiCloningProcess wired to the engine's own copyType and appendChar
-        // globals, then CreateClone plus ProcessClone. It is the same call every
-        // placed reference in the world is built with.
-        //
-        // ⚠ THE IDS ARE Menu Studio'S, ALREADY FIELD-PROVEN on this machine
-        // (its src/Offsets.h, backdrop pieces). Reusing a measured pair beats
-        // deriving a second one, and the IdOk gate below is what makes a wrong
-        // id safe rather than a call into a neighbour.
         constexpr REL::RelocationID kNiAVObjectClone{ 68835, 70187 };
         using NiClone_t = RE::NiAVObject* (*)(RE::NiAVObject*);
 
@@ -39,20 +30,14 @@ namespace OS::Overlay1P {
                 const bool good = OS::VersionCheck::IdOk(kNiAVObjectClone);
                 if (!good) {
                     spdlog::error(
-                        "Overlay1P: NiAVObject::Clone is not in this runtime's Address "
-                        "Library, so the first person keeps whatever overlay clones skee "
-                        "made and Fitting Room adds none.");
+                        "Overlay1P: NiAVObject::Clone isn't in this Address Library, so first person gets no overlay "
+                        "clones from us");
                 }
                 return good;
             }();
             return ok;
         }
 
-        // ⚠ AN RTTI CHAIN TEST, BECAUSE A LEGACY SHAPE IS NOT A BSGeometry. The
-        // template is a BSVersion 83 file and loads as NiTriShape, which AE keeps
-        // live rather than converting; AsGeometry() answers null on it and a
-        // BSGeometry-only walk would drop it silently. Same test MeshExtractor
-        // makes for the same reason.
         [[nodiscard]] bool RttiChainNames(RE::NiObject* a_object, std::string_view a_class) {
             if (!a_object) {
                 return false;
@@ -89,10 +74,6 @@ namespace OS::Overlay1P {
                        : nullptr;
         }
 
-        // skee's GetFirstShaderType(node, kShaderType_FaceGenRGBTint): the shape
-        // an overlay is cloned off. No such shape means skee UNINSTALLS that
-        // location's overlays rather than installing them, which is why a gloved
-        // hands slot legitimately holds no hand overlay.
         [[nodiscard]] RE::BSGeometry* FirstSkinTint(RE::NiAVObject* a_node) {
             if (!a_node) {
                 return nullptr;
@@ -118,14 +99,6 @@ namespace OS::Overlay1P {
             RE::NiPointer<RE::NiAlphaProperty>  alpha;
         };
 
-        // ⚠⚠ A FRESH LOAD PER CLONE, NEVER ONE CACHED PAIR FOR A WHOLE LOCATION.
-        // skee calls InstallOverlay once per node and each call re-opens the
-        // template, so every [Ovl] ends up owning its material. Sharing one
-        // property across six body layers would give them one material between
-        // them, and the first layer painted would be the only layer visible.
-        //
-        // The NiPointers take their references before the loaded tree goes away,
-        // which is what keeps the two properties alive after the root is dropped.
         [[nodiscard]] TemplateProps LoadTemplateProps(const char* a_mesh) {
             TemplateProps out;
             const auto    root = NifModelLoader::Load(a_mesh);
@@ -137,9 +110,6 @@ namespace OS::Overlay1P {
                 if (!legacy) {
                     continue;
                 }
-                // The geometry's runtime data types its two properties now, so the
-                // template's are read through their RTTI rather than held as the
-                // NiProperty base.
                 out.shader = RE::NiPointer<RE::BSShaderProperty>{
                     netimmerse_cast<RE::BSShaderProperty*>(LegacyGeometry::ShaderProperty(legacy))
                 };
@@ -151,11 +121,6 @@ namespace OS::Overlay1P {
             return out;
         }
 
-        // Build one [Ovl] clone the way skee builds it, and attach it.
-        //
-        // Returns true when a clone was attached. Everything is done before the
-        // attach on purpose: an unattached shape is inert, so a half-built one
-        // never reaches the renderer.
         [[nodiscard]] bool BuildClone(RE::NiNode* a_root, RE::BSGeometry* a_source,
                                       const std::string& a_node, const char* a_mesh) {
             const auto props = LoadTemplateProps(a_mesh);
@@ -182,41 +147,15 @@ namespace OS::Overlay1P {
             auto&       runtime = geometry->GetGeometryRuntimeData();
             const auto& source  = a_source->GetGeometryRuntimeData();
 
-            // ⚠⚠ THE PROPERTIES ARE REPLACED AND NOT EDITED. The engine's clone
-            // SHARES its shader property and its material with what it was cloned
-            // from, so a clone that kept them would hand skee the player's own
-            // SKIN material to write the overlay art onto.
             runtime.shaderProperty = props.shader;
-            // ⚠ ONLY WHEN THE TEMPLATE HAS ONE, which is skee's own guard. This
-            // rig's template does carry a NiAlphaProperty of 0x12ED with a
-            // threshold of 0, and those are exactly the iAlphaFlags and
-            // iAlphaThreshold in the installed skee64.ini, so taking it is
-            // taking the override's value. A template without one must leave the
-            // clone's alone rather than clear it.
             if (props.alpha) {
                 runtime.alphaProperty = props.alpha;
             }
 
-            // ⚠⚠ ONE SKIN, SHARED, EXACTLY AS skee SHARES IT. A skinned
-            // BSTriShape in Special Edition keeps its vertices and triangles in
-            // the NiSkinPartition rather than on the shape, so this single
-            // pointer is the clone's whole geometry, its bones and its partition.
-            // Nothing is remapped, which is why the two bone-index scars do not
-            // reach this code.
             runtime.skinInstance = source.skinInstance;
             runtime.vertexDesc   = source.vertexDesc;
             made->local          = a_source->local;
 
-            // The two flags skee copies off the source, set or cleared to match
-            // it rather than or-ed in.
-            //
-            // ⚠ MODEL SPACE NORMALS IS THE ONE THAT MATTERS HERE AND THE TEMPLATE
-            // HAS IT ON. Measured out of RaceMenu.bsa: the overlay template's
-            // shaderType is 5 with flags1 0x82601303, which carries
-            // ModelSpaceNormals. A tangent-space body (this rig's UBE hands mesh
-            // is literally femalehands_tangent_1.nif) would have its normal map
-            // read the wrong way round if the clone kept it, and the clearing is
-            // why a live layer measures without it.
             if (auto* const dst = netimmerse_cast<RE::BSLightingShaderProperty*>(
                     props.shader.get())) {
                 if (auto* const src = LightingOf(a_source)) {
@@ -228,12 +167,6 @@ namespace OS::Overlay1P {
                                   src->flags.all(Flag::kModelSpaceNormals));
                 }
 
-                // ⚠ SLOTS 1 THROUGH 8 COME OFF THE SKIN, SLOT 0 DOES NOT. skee
-                // copies exactly this range at install and again at every
-                // ResetOverlay, so the overlay wears the body's own normal,
-                // subsurface and environment maps while its diffuse stays the
-                // layer's art. Slot 0 is left at the template's default texture,
-                // which is what an empty layer is supposed to show.
                 auto* const dstMaterial = MaterialOf(dst);
                 auto* const srcMaterial = MaterialOf(LightingOf(a_source));
                 if (dstMaterial && srcMaterial && dstMaterial->textureSet &&
@@ -248,11 +181,6 @@ namespace OS::Overlay1P {
                     dstMaterial->OnLoadTextureSet(0, dstMaterial->textureSet.get());
                 }
 
-                // ⚠ DoClearRenderPasses AND NOTHING ELSE. SetupGeometry and
-                // FinishSetupGeometry mutate a property one way only and nothing
-                // puts back what they clear; they were the shine OutfitDye.h
-                // documents. Invalidating the pass list is enough, because
-                // GetRenderPasses re-picks the technique off it.
                 dst->DoClearRenderPasses();
             }
 
@@ -273,63 +201,180 @@ namespace OS::Overlay1P {
             { OverlayPlan::Location::kHands, RE::BIPED_OBJECTS::kHands, kHandMesh },
         };
 
+        constexpr LocationPlan kPlanThirdPerson[] = {
+            { OverlayPlan::Location::kBody, RE::BIPED_OBJECTS::kBody, kBodyMesh },
+            { OverlayPlan::Location::kHands, RE::BIPED_OBJECTS::kHands, kHandMesh },
+            { OverlayPlan::Location::kFeet, RE::BIPED_OBJECTS::kFeet, kFeetMesh },
+        };
+
+        auto& g_ours = *new std::vector<RE::NiPointer<RE::NiAVObject>>();
+
+        void ForgetDetached() {
+            std::erase_if(g_ours, [](const RE::NiPointer<RE::NiAVObject>& a_clone) {
+                return !a_clone || !a_clone->parent;
+            });
+        }
+
+        [[nodiscard]] bool IsOurs(const RE::NiAVObject* a_clone) {
+            for (const auto& held : g_ours) {
+                if (held.get() == a_clone) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        [[nodiscard]] bool IsStaleOurs(RE::NiAVObject* a_clone, RE::BSGeometry* a_source) {
+            if (!a_clone || !a_source || !IsOurs(a_clone)) {
+                return false;
+            }
+            auto* const geometry = a_clone->AsGeometry();
+            if (!geometry) {
+                return false;
+            }
+            return geometry->GetGeometryRuntimeData().skinInstance !=
+                   a_source->GetGeometryRuntimeData().skinInstance;
+        }
+
+        int YieldToForeignTwins(RE::NiAVObject* a_root, bool a_firstPerson) {
+            int yielded = 0;
+            for (const auto& held : g_ours) {
+                if (!held || !held->parent) {
+                    continue;
+                }
+                bool inRoot = false;
+                bool twin   = false;
+                RE::BSVisit::TraverseScenegraphGeometries(
+                    a_root, [&](RE::BSGeometry* a_geom) -> RE::BSVisit::BSVisitControl {
+                        if (a_geom == held.get()) {
+                            inRoot = true;
+                        } else if (a_geom->name == held->name && !IsOurs(a_geom)) {
+                            twin = true;
+                        }
+                        return RE::BSVisit::BSVisitControl::kContinue;
+                    });
+                if (inRoot && twin) {
+                    held->parent->DetachChild(held.get());
+                    ++yielded;
+                }
+            }
+            if (yielded > 0) {
+                ForgetDetached();
+                spdlog::info("Overlay{}P: {} of our overlay clone(s) stepped aside for the ones "
+                             "skee installed under the same name on this attach.",
+                             a_firstPerson ? 1 : 3, yielded);
+            }
+            return yielded;
+        }
+
+        int PaintRoot(RE::Actor* a_actor, bool a_firstPerson,
+                      std::span<const LocationPlan> a_plan) {
+            auto* const player = RE::PlayerCharacter::GetSingleton();
+            if (!a_actor || a_actor != player || !OverlayApi::Available() || !CloneIdOk()) {
+                return 0;
+            }
+            auto* const root3d = player->Get3D(a_firstPerson);
+            auto* const root   = root3d ? root3d->AsNode() : nullptr;
+            if (!root) {
+                return 0;  // that person's 3D is not loaded; nothing to hang a clone on
+            }
+            const auto& biped = player->GetBiped1(a_firstPerson);
+            auto* const anim  = biped.get();
+            if (!anim) {
+                return 0;
+            }
+
+            ForgetDetached();
+            YieldToForeignTwins(root, a_firstPerson);
+            int built   = 0;
+            int rebuilt = 0;
+            for (const auto& plan : a_plan) {
+                auto* const worn =
+                    anim->objects[static_cast<std::size_t>(plan.slot)].partClone.get();
+                auto* const source = FirstSkinTint(worn);
+                if (!source) {
+                    continue;
+                }
+                for (const auto& layer : OverlayApi::Layers()) {
+                    if (layer.location != plan.location) {
+                        continue;
+                    }
+                    const RE::BSFixedString name{ layer.node.c_str() };
+                    if (auto* const existing = root->GetObjectByName(name)) {
+                        if (!IsStaleOurs(existing, source)) {
+                            continue;
+                        }
+                        root->DetachChild(existing);
+                        ++rebuilt;
+                    }
+                    if (BuildClone(root, source, layer.node, plan.mesh)) {
+                        ++built;
+                        if (auto* const made = root->GetObjectByName(name)) {
+                            g_ours.emplace_back(made);
+                        }
+                    }
+                }
+            }
+
+            if (rebuilt > 0) {
+                spdlog::info(
+                    "Overlay{}P: {} of our clone(s) shared a skin the slot no longer wears, so they were rebuilt",
+                             a_firstPerson ? 1 : 3, rebuilt);
+            }
+            if (built > rebuilt && !a_firstPerson) {
+                spdlog::info(
+                    "Overlay3P: built {} overlay clone(s) on the player's third person root, as skee installed none",
+                             built);
+            } else if (built > rebuilt) {
+                spdlog::info("Overlay1P: built {} overlay clone(s) on the player's first person root",
+                             built);
+            }
+            if (built > 0) {
+                OverlayApi::PushNodeProperties(a_actor);
+            }
+            return built;
+        }
     }  // namespace
 
     int PaintPlayer(RE::Actor* a_actor) {
-        auto* const player = RE::PlayerCharacter::GetSingleton();
-        if (!a_actor || a_actor != player || !OverlayApi::Available() || !CloneIdOk()) {
-            return 0;
-        }
-        auto* const root3d = player->Get3D(true);
-        auto* const root   = root3d ? root3d->AsNode() : nullptr;
-        if (!root) {
-            return 0;  // no first person 3D loaded; nothing to hang a clone on
-        }
-        const auto& biped = player->GetBiped1(true);
-        auto* const anim  = biped.get();
-        if (!anim) {
-            return 0;
-        }
-
-        int built = 0;
-        for (const auto& plan : kPlan) {
-            auto* const worn =
-                anim->objects[static_cast<std::size_t>(plan.slot)].partClone.get();
-            auto* const source = FirstSkinTint(worn);
-            if (!source) {
-                // No Skin_Tint shape on this slot, so there is nothing to clone
-                // off and skee would have uninstalled here too. A gloved hand is
-                // the ordinary case.
-                continue;
-            }
-            for (const auto& layer : OverlayApi::Layers()) {
-                if (layer.location != plan.location) {
-                    continue;
-                }
-                // Idempotent by the same name check skee's own install makes, so
-                // a settled point that runs again costs one lookup per layer.
-                const RE::BSFixedString name{ layer.node.c_str() };
-                if (root->GetObjectByName(name)) {
-                    continue;
-                }
-                if (BuildClone(root, source, layer.node, plan.mesh)) {
-                    ++built;
-                }
-            }
-        }
-
-        if (built > 0) {
-            spdlog::info("Overlay1P: built {} overlay clone(s) on the player's first person "
-                         "root, which the installed skee never makes. Pushing the layers "
-                         "once so skee paints them.",
-                         built);
-            // ⚠ ONE PUSH FOR THE WHOLE BUILD, and it is skee's own walk. Its
-            // Impl_SetNodeProperties finds these by name on BOTH roots, so the
-            // node overrides the player already has land on them with nothing
-            // here touching a material.
-            OverlayApi::PushNodeProperties(a_actor);
-        }
-        return built;
+        return PaintRoot(a_actor, true, kPlan);
     }
 
+    int PaintPlayerThirdPerson(RE::Actor* a_actor) {
+        return PaintRoot(a_actor, false, kPlanThirdPerson);
+    }
+
+    int DropOurs() {
+        int dropped = 0;
+        for (const auto& held : g_ours) {
+            if (!held || !held->parent) {
+                continue;
+            }
+            held->parent->DetachChild(held.get());
+            ++dropped;
+        }
+        g_ours.clear();
+        if (dropped > 0) {
+            spdlog::info("Overlay1P: dropped {} of our overlay clone(s) at the load boundary",
+                         dropped);
+        }
+        return dropped;
+    }
+
+    int RefreshThirdPerson(RE::Actor* a_actor) {
+        ForgetDetached();
+        auto* const player = RE::PlayerCharacter::GetSingleton();
+        auto* const root3d = player ? player->Get3D(false) : nullptr;
+        if (!root3d) {
+            return 0;
+        }
+        bool any = false;
+        for (const auto& held : g_ours) {
+            if (held && held->parent == root3d) {
+                any = true;
+                break;
+            }
+        }
+        return any ? PaintRoot(a_actor, false, kPlanThirdPerson) : 0;
+    }
 }  // namespace OS::Overlay1P

@@ -22,7 +22,7 @@ int main() {
         CHECK(MyDyes::IdForName("") == "custom:");
     }
 
-    {  // ⚠ THE ROUND TRIP COVERS EVERY SPECIAL FIELD, through the real
+    {
        // parser. Schemes silently flatten these; this suite is what makes
        // that gap impossible to repeat here.
         Dye d;
@@ -44,7 +44,7 @@ int main() {
         d.colour.palette.sheenR   = 1;
         d.colour.palette.sheenG   = 2;
         d.colour.palette.sheenB   = 3;
-        // The player's fields, which must NOT survive into the pack.
+        // The player's fields, which must not survive into the pack.
         d.colour.strength        = 7;
         d.colour.player.glossSet = true;
         d.colour.player.gloss    = 9;
@@ -83,21 +83,11 @@ int main() {
         const auto o = MyDyes::DyeToJson(d);
         CHECK(!o.isMember("hex2") && !o.isMember("mode") && !o.isMember("flake") &&
               !o.isMember("gloss") && !o.isMember("sheen"));
-        // And no "cut" at the default: 128 is "the dye says nothing", so a
-        // dye that says nothing looks exactly like one authored before the
-        // byte existed.
         CHECK(!o.isMember("cut"));
-        // ⚠ AND NO BLEND KEY EITHER. A dye that defers must look on disk
-        // exactly like every dye authored before blends existed, so writing
-        // "default" would put a word in a hand-editable file that means
-        // nothing to a reader and nothing to the parser.
         CHECK(!o.isMember("blend"));
     }
 
-    {  // The envmask modes round trip by name (2026-09-04): a custom dye
-       // authored as metal, cloth or twotone comes back as the same byte
-       // through the real parser, and the pack spells them as words a
-       // hand-editor can read.
+    {  // The envmask modes round trip by name: a custom dye
         for (const auto [mode, word] : { std::pair{ 3, "metal" }, std::pair{ 4, "cloth" },
                                          std::pair{ 5, "twotone" } }) {
             Dye d;
@@ -122,12 +112,7 @@ int main() {
         }
     }
 
-    {  // ⚠⚠ THE SAVE RACE, AND THIS IS THE TEST THAT NAMES IT. The list a save
-       // merges into has to come from the PACK FILE, never from the palette:
-       // the palette only gains a newly saved dye after a marshalled
-       // DyePalette::Load lands, so two saves inside one reload window used to
-       // write a pack holding only the second, and the first was gone from
-       // disk.
+    {  // The save race, and this is the test that names it. The list a save
         Dye first;
         first.id     = MyDyes::IdForName("First");
         first.name   = "First";
@@ -140,7 +125,7 @@ int main() {
         CHECK(onDisk.has_value());
         if (onDisk) {
             CHECK(onDisk->size() == 1);
-            // The origin stamp is a fact about the FILE, and this text is the
+            // The origin stamp is a fact about the file, and this text is the
             // custom pack, so the parser owes it the mark the loader gives it.
             CHECK(onDisk->size() == 1 && (*onDisk)[0].custom);
 
@@ -154,24 +139,17 @@ int main() {
         }
     }
 
-    {  // ⚠ AN UNREADABLE PACK IS NOT AN EMPTY ONE. Handing back an empty list
+    {  // An unreadable pack is not an empty one. Handing back an empty list
        // for a file that exists and will not parse is exactly what lets a save
        // overwrite dyes it never saw, so these refuse instead.
         CHECK(!MyDyes::CustomsFromPackText("").has_value());
         CHECK(!MyDyes::CustomsFromPackText("{").has_value());
         CHECK(!MyDyes::CustomsFromPackText("not json at all").has_value());
-        // A root that is not an object. jsoncpp's operator[] THROWS on one, so
-        // this is the crash guard as much as the refusal, the same rule
-        // DyesFromJson already keeps for the loader.
         CHECK(!MyDyes::CustomsFromPackText("[]").has_value());
         // "dyes" present and the wrong type: the file says something this code
         // does not understand, so it is refused rather than read as zero dyes.
         CHECK(!MyDyes::CustomsFromPackText(R"({"dyes": "nope"})").has_value());
 
-        // ⚠ AND AN OBJECT WITH NO dyes KEY IS A READABLE EMPTY PACK, not a
-        // refusal. It is what the loader reads as zero dyes, and refusing it
-        // would dead-end a player whose pack was hand-emptied: every save
-        // after would be silently declined with the file sitting right there.
         const auto bare = MyDyes::CustomsFromPackText("{}");
         CHECK(bare.has_value() && bare->empty());
         const auto empty = MyDyes::CustomsFromPackText(R"({"dyes": []})");
@@ -179,9 +157,6 @@ int main() {
     }
 
     {  // A pack whose entries are individually bad loses those entries and
-       // keeps the file: that is DyesFromJson's own split between a rejected
-       // ENTRY and an unreadable FILE, and it must survive here or one typo in
-       // a hand-edited pack would refuse every future save.
         const auto mixed = MyDyes::CustomsFromPackText(
             R"({"dyes": [{"id":"custom:ok","name":"ok","hex":"112233"},{"name":"no id"}]})");
         CHECK(mixed.has_value());

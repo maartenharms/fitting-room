@@ -12,80 +12,12 @@ namespace RE {
     class Actor;
 }
 
-// The player's overlay ART, held by Fitting Room so that skee's store is not
-// the only copy of it.
-//
-// ⚠⚠ THE FAULT THIS EXISTS FOR, FIELD 2026-08-25. The user imported Umbrael in
-// one session, saved, and loaded that save in the next: "she has the original
-// nord skin color and lost her overlays, this is quite bad." The load round
-// measured the overlay half exactly:
-//
-//   AppearanceWatch BASELINE after 'post-load': ... layers=0 (0 with art)
-//   OverlayCensus: 3p on 'Prisoner': body 7, hands 0, feet 0, face 3.
-//   OverlayCensus:   3p every clone wears the default, path and bound both.
-//
-// The clones came back and the ART did not, which is the split OverlayReconcile
-// already names: "no clones on the 1p root is the install half, clones wearing
-// the default diffuse are the apply half". Applying the look by hand put all of
-// it back (`skee overlay layers 0 (0 with art) -> 8 (5 with art)`), so nothing
-// is broken about writing them. Nothing re-writes them on a load.
-//
-// ⚠ WHY THE STORE COMES BACK EMPTY IS NOT SETTLED, and this deliberately does
-// not depend on the answer. It could be the r42 wipe (LoadCharacterPresetEx
-// replaces the whole overlay store with the preset's, and a bare face preset
-// carries none) landing before the save was written, or skee's own
-// serialization. Neither log covers the moment the save was made, so both are
-// live. What is not in doubt is the principle: Fitting Room writes this art
-// through somebody else's API and then trusts that API's store to still hold it
-// a session later, which is an-api-you-write-to-is-not-a-source-of-truth in one
-// sentence. Keeping our own copy is right under either cause.
-//
-// ⚠⚠ AND THE RECORD IS THE SAVE'S TRUTH, MEASURED 2026-09-01 21:03. The first
-// reassert fired only into a vacuum, on the theory that art in the store meant
-// somebody meant it to be there. The field found the case that theory misses:
-// apply Umbrael (skee's own preset apply seeds ITS store), apply Almalexia on
-// top (our writes repaint and our record follows), save, load. Our cosave came
-// back holding Almalexia's 5; skee's came back holding Umbrael's set and landed
-// LATE, after our restore had already run against an empty store, and the first
-// body rebuild painted Umbrael over the face eighteen seconds into the load.
-// Art in the store is not proof anybody CURRENTLY means it: skee's half can be
-// stale by a whole look. So the reassert now compares CONTENT, and a store that
-// disagrees with the record is rewritten to it.
-//
-// ⚠⚠ WHAT KEEPS THAT FROM EATING RACEMENU WORK: the record follows every
-// author. Fitting Room's writes feed it at the Write/Clear choke points, and a
-// RaceSexMenu visit re-syncs it from skee's store on the close edge
-// (HeadEditorSink), so art the player painted in RaceMenu is IN the record
-// before any save can carry it. A hold must be refreshed by every writer of
-// what it holds; with that in place, disagreement at a load boundary can only
-// mean one of the two serialized halves lost writes, and ours is the one fed at
-// the choke points.
+// The player's overlay art, held by Fitting Room so that skee's store is not the only copy of it
 namespace OS::OverlayBaseline {
-
-    // Record one layer the way it was just written. Called from the single
-    // choke point every Fitting Room overlay write already goes through, so the
-    // record cannot drift from what was actually painted. Ignored for anyone
-    // but the player: followers do not survive a load as themselves here.
+    // Record one layer the way it was just written
     void Note(RE::Actor* a_actor, const std::string& a_node,
               const OverlayPlan::LayerState& a_state);
 
-    // Take one layer back out of the record, from the same choke point that put
-    // it in. A mark and its eraser have to ask one question.
-    //
-    // ⚠⚠ THE FAULT THIS EXISTS FOR, FIELD 2026-08-27. A look import left the
-    // OUTGOING character's face overlays on the imported face: a male Nord
-    // wearing Umbrael's '(SDZ21) Fabulous Makeup 2' and Almalexia's '64 Head
-    // Alt F', which is the report that arrived as "the previous makeup stays
-    // on". Measured three times in one round, always the same 196 ms:
-    //
-    //   02:28:10.733 ProfileApply: replace-on-apply took off ... (6 overlay layer(s), the shape)
-    //   02:28:10.928 OverlayBaseline: skee held no art after this load, so 9 recorded layer(s) went back on
-    //
-    // Every clear in the mod goes through OverlayApi::Clear, which did not pass
-    // this way, so the record still named art nobody was painting and the next
-    // empty store put it straight back. ⚠ It is not only an import: a player
-    // emptying a slot on the Overlays page had the same layer returned to them
-    // by the next load.
     void Forget(RE::Actor* a_actor, const std::string& a_node);
 
     // The record's own bookkeeping, pure so a test can hold it. Drops the entry
@@ -103,9 +35,7 @@ namespace OS::OverlayBaseline {
         return false;
     }
 
-    // Whether a record holds anything at all. Pure, and the only definition of
-    // it: HasAny's flag is kept from this so a forget cannot leave the flag
-    // saying yes over an empty block.
+    // Whether a record holds anything at all
     [[nodiscard]] inline bool AnyIn(const ProfileCodec::OverlaysBlock& a_block) {
         for (const auto& entries : a_block.byLocation) {
             if (!entries.empty()) {
@@ -115,31 +45,20 @@ namespace OS::OverlayBaseline {
         return false;
     }
 
-    // Everything recorded so far, in the block shape a look already uses so the
-    // co-save can reuse ProfileCodec's JSON rather than a second copy of
-    // LayerState's field list that would drift the first time a field is added.
     [[nodiscard]] ProfileCodec::OverlaysBlock Snapshot();
 
-    // Whether anything at all has been recorded. An empty baseline is "this
-    // character has never had an overlay written by us", which is a normal
-    // state and not a failure.
+    // Whether anything at all has been recorded
     [[nodiscard]] bool HasAny();
 
     // Replace the record wholesale, from the save.
     void Restore(const ProfileCodec::OverlaysBlock& a_block);
 
-    // A load boundary: this record belongs to the outgoing character. ⚠ The key
-    // here is the player, and the player's form ID is 0x14 in every save, so
-    // nothing distinguishes character A's overlays from character B's except
-    // clearing them at the boundary. That is head-part baseline's scar
-    // (HeadPart.h) and it applies here word for word.
+    // A load boundary: this record belongs to the outgoing character
     void Clear();
 
     // ---- the load-boundary judgement, pure so a test can hold it ------------
 
-    // The record's entry at a location and index, or null. Any entry counts as
-    // a claim, an unoccupied one included: a recorded empty state means "this
-    // layer is meant to be bare", which the write path expresses by writing it.
+    // The record's entry at a location and index, or null
     [[nodiscard]] inline const OverlayPlan::LayerState* FindIn(
         const ProfileCodec::OverlaysBlock& a_block, OverlayPlan::Location a_location,
         std::uint32_t a_index) {
@@ -152,10 +71,6 @@ namespace OS::OverlayBaseline {
         return nullptr;
     }
 
-    // One art identity, folded the way the field spells it: case and slash
-    // fold, and a 'textures\' prefix is forgiven on either side, because
-    // skee's store and a cosave roundtrip write the same file both ways
-    // (OverlayReconcile's set-versus-bound note is the same lesson).
     [[nodiscard]] inline bool SameOverlayArt(std::string_view a_lhs,
                                              std::string_view a_rhs) {
         const auto strip = [](std::string_view a_path) {
@@ -198,37 +113,24 @@ namespace OS::OverlayBaseline {
         return true;
     }
 
-    // ⚠⚠ OCCUPIED, WITH THE DEFAULT SPELLED ANY WAY. OverlayPlan::Occupied
-    // tests the exact default path, and the field found the variant that
-    // slips it (2026-09-01 22:00): a look captured the default texture with a
-    // 'textures\' prefix, the record read that entry as ART on a layer whose
-    // live reading is bare, and the judge convicted the same "divergence" on
-    // every check forever, three re-asserts in one minute. A claim of the
-    // default is a claim of bareness however it is spelled.
+    // Occupied, with the default spelled any way
     [[nodiscard]] inline bool OccupiedLoose(const OverlayPlan::LayerState& a_state) {
         return OverlayPlan::Occupied(a_state) &&
                !SameOverlayArt(a_state.texture, OverlayPlan::kDefaultTexture);
     }
 
+    // A stored default is a flat skin waiting for a rebuild
+    [[nodiscard]] inline bool HoldsBareOverride(const OverlayPlan::LayerState& a_state) {
+        return a_state.hasTexture && !OccupiedLoose(a_state);
+    }
+
     enum class StoreVerdict : std::uint8_t {
-        kVacuum,   // skee holds no art at all: the original measured fault
+        kVacuum,
         kAgrees,   // every layer's art matches the record: nothing to do
         kDiverged  // skee holds a different set than the record: the record wins
     };
 
-    // One worn layer against the record's claim of it. ⚠ EVERY DETERMINISTIC
-    // CHANNEL CONVICTS, not the art alone. The first judge compared art
-    // identity only, on a churn theory about colour wobble, and the field
-    // answered the same night (2026-09-01 21:41): Almalexia's skeleton face
-    // art survived a load and its BLACK TINT did not, so a layer meant as
-    // dark jaw shading drew as a pale skull, and the art-only judge called
-    // that agreement. Both sides here are stored bytes, not measurements, so
-    // there is no wobble to churn on; the float channels get an epsilon for
-    // the codec roundtrip and nothing more.
-    // Why one worn layer disagrees with the record's claim of it, or null for
-    // agreement. The tag is a log word, not an enum: it exists so a field
-    // round can say WHICH channel diverged instead of guessing, which is how
-    // the 21:41 tint loss hid behind the 21:03 art story for a whole evening.
+    // One worn layer against the record's claim of it
     [[nodiscard]] inline const char* LayerDisagreement(
         const OverlayPlan::LayerState& a_rec, const OverlayPlan::LayerState& a_live) {
         const auto nearEq = [](float a_lhs, float a_rhs) {
@@ -253,10 +155,8 @@ namespace OS::OverlayBaseline {
         return nullptr;
     }
 
-    // Judge skee's store against the record. a_live is every installed layer
-    // beside what skee holds for it, read once by the caller. When
-    // a_disagreements is given, every convicting layer lands in it with its
-    // channel tag, so the verdict and the log cannot read different stores.
+    // Judge skee's store against the record. a_live is every installed layer beside what skee holds for it, read once
+    // by the caller
     [[nodiscard]] inline StoreVerdict JudgeStore(
         const ProfileCodec::OverlaysBlock& a_block,
         const std::vector<std::pair<OverlayPlan::Layer, OverlayPlan::LayerState>>&
@@ -291,29 +191,12 @@ namespace OS::OverlayBaseline {
         return diverged ? StoreVerdict::kDiverged : StoreVerdict::kAgrees;
     }
 
-    // Re-sync the record from skee's store, wholesale. The close edge of a
-    // RaceSexMenu visit calls this so the record follows RaceMenu's writes the
-    // way the choke points make it follow ours; without it, the load-boundary
-    // reassert above would be the second painter the header warns about.
+    // Re-sync the record from skee's store, wholesale
     void SyncFromStore(RE::Actor* a_actor);
 
-    // A load boundary crossed: the next TWO agreeing checks still push the
-    // record. ⚠ Field 2026-09-01 21:41: the drawn clones lost a tint the STORE
-    // still agreed on, because nothing on that load's path ever pushed the
-    // stored appearance back onto the rebuilt 3D (the node push arms off a
-    // skin repaint, and no repaint ran). ⚠⚠ And 23:45 measured why once is not
-    // enough: the single converge ran half a second into the load and skee's
-    // cosave replay repainted after it, so the second armed check, seconds
-    // later on the far side of the storm, carries the push that sticks. Both
-    // end in the coalescing node-property arm, so the materials are asked for
-    // again once the repaints stop. Two and no more, because a write per
-    // face-install check is churn the editor sessions would pay all day.
     void NoteLoadBoundary();
 
-    // Put the recorded art back on the player when the store disagrees with it
-    // or holds nothing, and say which it was; on the first check after a load
-    // boundary the record is pushed even on agreement (see NoteLoadBoundary).
-    // Returns the number of layers written; the log line says which case ran.
+    // Put the recorded art back on the player when the store disagrees with it or holds nothing, and say which it was;
+    // on the first check after a load boundary the record is pushed even on agreement
     std::size_t ReassertRecord(RE::Actor* a_actor);
-
 }  // namespace OS::OverlayBaseline

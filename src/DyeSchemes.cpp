@@ -8,17 +8,12 @@
 #include <mutex>
 
 namespace OS::DyeSchemes {
-
     namespace {
         const auto kSchemesDir = BuildChannel::DataPath("DyeSchemes");
 
         std::mutex             g_lock;
         std::vector<DyeScheme> g_schemes;
 
-        // An unset colour still occupies a position, because the mapping onto a
-        // garment is BY ORDER: collapsing a gap would shift every colour after
-        // it onto the wrong piece. Null is the JSON way to say "this position,
-        // no colour", and it survives a hand-edit better than an empty string.
         bool IsNullEntry(const Json::Value& a_v) { return a_v.isNull(); }
     }  // namespace
 
@@ -66,9 +61,6 @@ namespace OS::DyeSchemes {
             if (parsed.set) {
                 a_out.colours.push_back(parsed);
             }
-            // A malformed hex string is dropped entirely rather than kept as a
-            // gap: a gap is a deliberate "no colour here" and this is not one,
-            // and pretending otherwise would silently clear a piece.
         }
         return true;
     }
@@ -77,16 +69,11 @@ namespace OS::DyeSchemes {
         std::string out;
         out.reserve(a_name.size() + 5);
         for (const char c : a_name) {
-            // Anything that could steer the path, plus the characters Windows
-            // refuses in a filename. Replaced rather than removed so two names
-            // that differ only in punctuation do not collide.
             const bool bad = c == '/' || c == '\\' || c == ':' || c == '*' ||
                              c == '?' || c == '"' || c == '<' || c == '>' ||
                              c == '|' || static_cast<unsigned char>(c) < 0x20;
             out.push_back(bad ? '_' : c);
         }
-        // A name that was nothing but separators leaves dots and underscores,
-        // and ".json" or "..json" is not a file anyone can pick again.
         const auto firstReal = out.find_first_not_of("._ ");
         if (firstReal == std::string::npos) {
             out = "scheme";
@@ -188,5 +175,4 @@ namespace OS::DyeSchemes {
         }
         return gone && !ec;
     }
-
 }  // namespace OS::DyeSchemes

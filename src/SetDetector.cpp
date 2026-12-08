@@ -9,7 +9,6 @@
 #include <set>
 
 namespace OS::SetDetector {
-
     namespace {
         std::string Lower(std::string_view a_s) {
             std::string out(a_s);
@@ -63,7 +62,7 @@ namespace OS::SetDetector {
             return false;
         }
 
-        // Words that name a SLOT, not a set. Stripped so pieces of one set
+        // Words that name a slot, not a set. Stripped so pieces of one set
         // share a stem across slots.
         const std::set<std::string> kSlotNouns = {
             // Head
@@ -97,9 +96,6 @@ namespace OS::SetDetector {
             "earrings", "shield",
         };
 
-        // Words that name a VARIANT (a color/weight/index) - stripped so color
-        // variants of one set collapse together. Material words (iron, elven…)
-        // are deliberately NOT here: within a plugin they bind a set.
         const std::set<std::string> kVariantWords = {
             "red", "blue", "green", "black", "white", "brown", "grey", "gray",
             "gold", "golden", "silver", "purple", "pink", "crimson", "emerald",
@@ -112,9 +108,6 @@ namespace OS::SetDetector {
                    IsNumberToken(a_t);
         }
 
-        // Weapon class words are removed only from the END of a weapon name.
-        // That distinction preserves real set identities such as "Blades"
-        // while still mapping "Blades Sword" back to the "blades" armor set.
         const std::set<std::string> kWeaponTailNouns = {
             "weapon", "weapons", "sword", "swords", "greatsword", "greatswords",
             "dagger", "daggers", "blade", "axe", "axes", "battleaxe", "battleaxes",
@@ -183,9 +176,6 @@ namespace OS::SetDetector {
             return m;
         }
 
-        // a_prefix is a WHOLE-WORD prefix of a_full ("abyss" of "abyss arms",
-        // not "abys" of "abyss"). Used to attach an orphaned slot piece
-        // ("gladiator pelvis") to the set it extends ("gladiator").
         bool IsWordPrefix(const std::string& a_prefix, const std::string& a_full) {
             if (a_prefix.size() >= a_full.size()) {
                 return false;
@@ -218,13 +208,6 @@ namespace OS::SetDetector {
             return out;
         }
 
-        // One chosen piece per slot -> a set, or nullopt if it does not clear
-        // the body-anchored >=2-majors bar.
-        //
-        // ⚠ THE BASE ROW AND EVERY VARIANT ROW COME THROUGH HERE. A variant
-        // row is the same set with one slot's piece swapped, so it has to be
-        // measured the same way: its own coverage, its own fit verdict. Two
-        // builders would drift on the first change to either.
         std::optional<DetectedSet> MakeSet(
             const std::map<std::uint32_t, const DetectStyle*>& a_rep,
             const std::map<std::uint32_t, int>& a_alts, std::string a_name,
@@ -251,9 +234,6 @@ namespace OS::SetDetector {
             return set;
         }
 
-        // Tokens WITHOUT the bracket-stripping Tokenize does. The stem drops
-        // "[OBI]" and "(no sleeves)" because they never identify a SET, but
-        // what tells two variants of one set apart is routinely nothing else.
         std::vector<std::string> TokenizeKeepingBrackets(std::string_view a_s) {
             std::vector<std::string> toks;
             std::string              cur;
@@ -269,18 +249,10 @@ namespace OS::SetDetector {
             return toks;
         }
 
-        // What makes an alternate piece different from the set's base piece:
-        // the base's words removed from the alternate's, in the alternate's own
-        // order. "Callisto Armor" against "Callisto Armor (no sleeves)" gives
-        // "No Sleeves". Empty when the two names are the same, which is the
-        // caller's cue to fall back to the whole name.
         std::string VariantLabel(std::string_view a_base, std::string_view a_alt) {
             std::vector<std::string> pool = TokenizeKeepingBrackets(Lower(a_base));
             std::string              out;
             for (const auto& t : TokenizeKeepingBrackets(Lower(a_alt))) {
-                // ⚠ A MULTISET DIFFERENCE, NOT A SET ONE. A name that repeats a
-                // word ("Steel Steel Plate") would otherwise lose both copies
-                // and the label would claim a difference that is not there.
                 const auto it = std::ranges::find(pool, t);
                 if (it != pool.end()) {
                     pool.erase(it);
@@ -292,13 +264,6 @@ namespace OS::SetDetector {
             return TitleCase(out);
         }
 
-        // One cluster of same-plugin, same-stem, same-type pieces -> a set, or
-        // nullopt if it does not clear the body-anchored >=2-majors bar. Picks
-        // one representative per slot (the base of any variant set) and counts
-        // the alternates. An empty display name falls back to the plugin name.
-        //
-        // a_altPieces, if given, receives the alternates that lost each slot,
-        // which is what the variant rows are built from.
         std::optional<DetectedSet> AssembleSet(
             const std::vector<const DetectStyle*>& a_pieces,
             std::string_view a_displayName, std::string_view a_cleanPlugin,
@@ -307,13 +272,6 @@ namespace OS::SetDetector {
             std::map<std::uint32_t, const DetectStyle*> rep;
             std::map<std::uint32_t, int>                alts;
             for (const auto* p : a_pieces) {
-                // ⚠⚠ A GENERATED SET NEVER OWNS SLOT 52. See kBitGenitals in
-                // SlotMask.h: it is the community's schlong slot, and a set
-                // that owns it strips TNG's cover the moment it is worn. This
-                // pass INVENTS sets from name clusters, so a mod shipping a
-                // slot-52 piece under a matching stem would hand every wearer
-                // of that set a change nobody asked for. The player's own
-                // hand-built outfits are untouched; only what we generate is.
                 if (p->primaryBit == kBitGenitals) {
                     continue;
                 }
@@ -324,9 +282,6 @@ namespace OS::SetDetector {
                 } else {
                     ++alts[p->primaryBit];
                     const auto* cur = it->second;
-                    // Prefer a FITTING piece, then the base (fewest variant
-                    // tokens), then alphabetical - a fitting variant renders where
-                    // an unfit one would not.
                     const int  pc = VariantScore(p->name), cc = VariantScore(cur->name);
                     const bool better = p->fits != cur->fits
                                             ? p->fits
@@ -340,9 +295,6 @@ namespace OS::SetDetector {
                 *a_reps = rep;
             }
             if (a_altPieces) {
-                // Everything that is not the representative of its slot. Built
-                // after the loop rather than inside it, because which piece
-                // represents a slot is not settled until the last one is seen.
                 for (const auto* p : a_pieces) {
                     const auto it = rep.find(p->primaryBit);
                     if (it != rep.end() && it->second != p) {
@@ -363,10 +315,6 @@ namespace OS::SetDetector {
             return e.kind == SlotEntry::Kind::kStyle ? e.style : StyleRefKey{};
         }
 
-        // The browser's order: grouped by plugin, fitting sets first, then the
-        // fullest, then by name. Named rather than written twice because
-        // CompleteFromOutfits changes coverage after Detect has already sorted
-        // on it, and two copies of a comparator drift.
         bool SetOrder(const DetectedSet& a, const DetectedSet& b) {
             if (a.source != b.source) { return a.source < b.source; }
             if (a.fullyFits != b.fullyFits) { return a.fullyFits; }  // fitting sets first
@@ -374,10 +322,6 @@ namespace OS::SetDetector {
             return a.name < b.name;
         }
 
-        // StyleRefKey is comparable but not ordered (it defaults operator== and
-        // nothing else), and this is the one place that wants it in a map.
-        // Ordered on the form id first because that is what actually
-        // discriminates; the plugin name breaks the ties between load orders.
         struct KeyLess {
             bool operator()(const StyleRefKey& a, const StyleRefKey& b) const {
                 if (a.localFormID != b.localFormID) {
@@ -459,7 +403,7 @@ namespace OS::SetDetector {
         };
         std::map<std::string, Cluster> clusters;
         std::map<std::string, int>     pluginPieces;  // total pieces per raw source
-        std::map<std::string, int>     typeBits;      // "source\x1fstem" -> OR of 1<<type
+        std::map<std::string, int>     typeBits;      // "source\x1fstem" -> or of 1<<type
 
         for (const auto& s : a_styles) {
             ++pluginPieces[s.source];
@@ -478,20 +422,13 @@ namespace OS::SetDetector {
             typeBits[s.source + '\x1f' + stem] |= (1 << s.armorType);
         }
 
-        // Prefix-merge: attach an orphaned slot piece to the set it belongs to.
-        // A cluster that can't stand alone (not body-anchored / <2 majors) but
-        // whose stem WORD-extends a same-plugin, same-type cluster's stem - e.g.
-        // "abyss arms" under "abyss", "gladiator pelvis" under "gladiator" - is a
-        // piece whose slot word we didn't recognize. Merge it in so the set is
-        // complete, WITHOUT growing the dictionary. A real standalone set is
-        // never merged (it qualifies), so distinct sets stay distinct.
         {
             std::vector<std::string> keys;
             keys.reserve(clusters.size());
             for (auto& [k, c] : clusters) {
                 keys.push_back(k);
             }
-            // Longest stems first, so a piece attaches to its MOST specific parent.
+            // Longest stems first, so a piece attaches to its most specific parent.
             std::ranges::sort(keys, [&clusters](const std::string& a, const std::string& b) {
                 return clusters.at(a).stem.size() > clusters.at(b).stem.size();
             });
@@ -504,27 +441,6 @@ namespace OS::SetDetector {
                 if (A.stem.empty() || QualifiesAsSet(UnionMaskOf(A.pieces))) {
                     continue;  // residual, or a real standalone set - not an orphan
                 }
-                // ⚠⚠ THE ARMOUR TYPE IS NOT ALLOWED TO SPLIT A SET, and it was
-                // doing exactly that. A circlet is authored as CLOTHING by
-                // convention even when the armour it belongs to is heavy:
-                // Callisto ships `_Fuse00_CircletOutfitCallisto` (slot 42,
-                // clothing) beside a heavy body, gauntlets and boots, and the
-                // cluster key carries the type, so the circlet became a
-                // cluster of its own, failed to qualify, and the set was shown
-                // with no head piece at all (field 2026-08-20, the user's
-                // Callisto card). The same convention costs modded sets their
-                // circlet across the load order.
-                //
-                // ⚠ AN EXACT STEM COUNTS AS WELL AS AN EXTENSION, and it has
-                // to: "Callisto Circlet" stems to "callisto", the same as the
-                // body, so there is nothing to extend. Only a cluster that
-                // CANNOT stand alone reaches here (the guard above), so a real
-                // clothing set with the same stem still qualifies and is never
-                // swallowed.
-                //
-                // ⚠ SAME TYPE WINS. With a light and a heavy set under one
-                // stem, an orphan of that type belongs to its own; only an
-                // orphan of a third type has to cross.
                 Cluster*    best     = nullptr;
                 bool        bestType = false;
                 for (auto& [bk, B] : clusters) {
@@ -549,12 +465,6 @@ namespace OS::SetDetector {
             }
         }
 
-        // ⚠ THE TYPE SUFFIX IS ABOUT THE SETS THAT SURVIVE, NOT THE PIECES.
-        // It exists to keep a light set and a heavy set of one name apart, and
-        // it was counting a stray clothing circlet as a whole second set: the
-        // Callisto card read "Callisto (Heavy)" when nothing called Callisto
-        // was anything else. Recounting after the merges asks the question the
-        // suffix is actually for.
         typeBits.clear();
         for (const auto& [key, c] : clusters) {
             if (!c.stem.empty()) {
@@ -591,16 +501,6 @@ namespace OS::SetDetector {
             outStemKey.push_back(c.source + '\x1f' + c.stem);
             outType.push_back(c.armorType);
 
-            // ⚠⚠ ONE ROW PER ALTERNATE PIECE, NOT ONE PER COMBINATION. The
-            // user's call 2026-08-20 was a browser row per variant, and the
-            // product is what would make that unaffordable: a set with four
-            // bodies and three boots is twelve rows of a product and seven of a
-            // sum. Every slot stays editable once a preset is applied, so the
-            // sum reaches anything the product would.
-            //
-            // ⚠ THE ORDER IS THE REPRESENTATIVE'S OWN RULE, so which alternate
-            // comes first does not depend on catalog order: fewest variant
-            // tokens, then by name.
             std::vector<const DetectStyle*> flatAlts;
             for (const auto& [bit, v] : altPieces) {
                 flatAlts.insert(flatAlts.end(), v.begin(), v.end());
@@ -614,9 +514,6 @@ namespace OS::SetDetector {
             std::size_t           made = 0;
             for (const auto* alt : flatAlts) {
                 if (made >= a_opts.maxVariantRows) {
-                    // ⚠ NOT SILENT. A pack of forty recolours would otherwise
-                    // bury its own plugin group, and a capped browser and a
-                    // broken one look the same from the outside.
                     ++variantsDropped;
                     continue;
                 }
@@ -659,7 +556,6 @@ namespace OS::SetDetector {
 
         const int qualifiedCount = static_cast<int>(out.size());
 
-        // Drop sets already shipped/owned (match on the body-slot key).
         if (!a_opts.excludeBodyKeys.empty()) {
             std::vector<DetectedSet> kept;
             kept.reserve(out.size());
@@ -710,21 +606,6 @@ namespace OS::SetDetector {
             if (bodyKey.Empty()) {
                 continue;  // nothing to anchor on, so nothing may be added
             }
-            // ⚠⚠ GATHER FIRST, FILL SECOND, AND THAT ORDER IS THE FIX. Until
-            // 2026-08-20 this wrote the slot the moment a record offered it,
-            // so the FIRST record reached won outright and the rest were never
-            // consulted. On a real load order a generic cuirass is named by
-            // dozens of NPC outfit records that each pair it with whatever
-            // that NPC happened to wear, and the field got exactly what that
-            // predicts: Iron gained a DWARVEN helmet, Ebony an IRON one,
-            // Stormcloak an IMPERIAL OFFICER'S, and a single Twisted Faith
-            // Mask reached a dozen unrelated sets off one shared body.
-            //
-            // ⚠ AGREEMENT IS THE SIGNAL, not the count of records. A guard
-            // set's boot is named the same way by every record that dresses
-            // that guard, so it survives; a bandit's hat is one record's
-            // opinion against another's, so the slot stays empty and the set
-            // reads as the incomplete thing it honestly is.
             struct Candidate {
                 const DetectStyle* piece{ nullptr };
                 bool               contested{ false };
@@ -732,7 +613,7 @@ namespace OS::SetDetector {
             std::map<std::uint32_t, Candidate> candidates;
             for (const auto& record : a_outfits) {
                 if (std::ranges::find(record.pieces, bodyKey) == record.pieces.end()) {
-                    continue;  // ⚠ the identity guard; see the header
+                    continue;  // the identity guard; see the header
                 }
                 for (const auto& key : record.pieces) {
                     const auto it = byKey.find(key);
@@ -740,28 +621,12 @@ namespace OS::SetDetector {
                         continue;  // dropped by the catalog (crash risk, wrong sex)
                     }
                     const DetectStyle& piece = *it->second;
-                    // ⚠ NEVER THE BODY, even when it is a different record. The
-                    // body piece IS the set's identity here, so replacing it
-                    // would silently turn one set into another and take the
-                    // anchor this whole match was made on with it.
                     if (piece.primaryBit == kBitBody || !piece.fits) {
                         continue;
                     }
-                    // ⚠⚠ AND NEVER SLOT 52. An outfit record naming a piece
-                    // there is describing an NPC, not proposing a transmog; the
-                    // two that reached the field ('Triss DLC Necklace', 'Elden
-                    // Smalls') would each have stripped a HIMBO male's cover.
                     if (piece.primaryBit == kBitGenitals) {
                         continue;
                     }
-                    // ⚠⚠ AND NEVER JEWELLERY. An amulet or a ring in an outfit
-                    // record is what that NPC is wearing, not what the armour
-                    // is. Measured over the five masters: every single-record
-                    // agreement on slot 35 or 36 is a personal effect or a
-                    // quest item, and the field caught four of them on one
-                    // screen (Amulet of Dibella on Hide, Ogmund's Amulet of
-                    // Talos and Nightweaver's Band on Scaled). 18 amulets and
-                    // 4 rings in the masters, none of them set pieces.
                     if (piece.primaryBit == kBitAmulet ||
                         piece.primaryBit == kBitRing) {
                         continue;
@@ -778,23 +643,9 @@ namespace OS::SetDetector {
                     }
                 }
             }
-            // ⚠⚠ THE SLOTS THE SET ALREADY OCCUPIES, WHOLE MASKS AND NOT JUST
-            // PRIMARY BITS, and this is the fix for the clipping the field
-            // reported on 2026-08-20. A helmet declares the whole head cluster:
-            // `ExecutionHood` is slots 30, 31, 42 and 43, while `ArmorScaledHelmet`
-            // is 31 and 42. Asking only whether slot 30 was free said yes and
-            // put a second helmet on a head that already had one. The engine
-            // will not equip that pair at all; the card drew both.
-            //
-            // ⚠ IT GROWS AS THE PASS FILLS, so two candidates in the same pass
-            // cannot collide with each other either.
             std::uint32_t occupied = SetUnionMask(set, byKey);
             bool          filled   = false;
             for (const auto& [bit, slot] : candidates) {
-                // ⚠ REPORTED, NEVER SILENT, AND WITH ITS REASON. A slot this
-                // pass declined is indistinguishable in the field from a slot
-                // no record ever offered, and the two refusals below are just
-                // as indistinguishable from each other without the reason.
                 const auto decline = [&](Completion::Reason a_why) {
                     if (a_declined) {
                         a_declined->push_back({ set.name, slot.piece->name, bit, a_why });
@@ -818,9 +669,6 @@ namespace OS::SetDetector {
             }
             if (filled) {
                 ++completed;
-                // Coverage decides the browser's order within a plugin, so a
-                // set that just gained a slot has to be re-counted or it sorts
-                // as the thinner thing it used to be.
                 set.coverage = MajorCoverage(SetUnionMask(set, byKey));
             }
         }
@@ -847,5 +695,4 @@ namespace OS::SetDetector {
             }
         }
     }
-
 }  // namespace OS::SetDetector

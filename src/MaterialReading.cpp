@@ -7,20 +7,7 @@
 #include <string>
 
 namespace OS::MaterialReading {
-
     namespace {
-
-        // ⚠⚠ THE NUMBER RIDES ALONG, AND THE FIRST READING IS WHY. The 22:54
-        // census named this character's demon iris `feat=other`, which is this
-        // table saying "not one of the six I know" and nothing more. That one
-        // word is the difference between a rule that covers her eye and a rule
-        // that silently skips it, and a name table can only ever answer for
-        // the names already in it. Print what the engine actually said.
-        //
-        // The table is wider now for the same reason: glow and parallax are
-        // what an authored eye is most likely to be wearing when it is not
-        // kEye, and a geometry called 'glowUBEwbDemonEye04' is a strong hint
-        // rather than a measurement.
         [[nodiscard]] const char* FeatureName(RE::BSShaderMaterial::Feature a_feature) {
             using F = RE::BSShaderMaterial::Feature;
             switch (a_feature) {
@@ -56,12 +43,6 @@ namespace OS::MaterialReading {
                 { F::kOwnEmit, "ownEmit" },     { F::kExternalEmittance, "extEmit" },
                 { F::kGlowMap, "glowMap" },     { F::kSoftLighting, "softLighting" },
                 { F::kRimLighting, "rimLighting" },
-                // ⚠⚠ BIT 42 IS COMMUNITY SHADERS' True PBR MARKER, measured out
-                // of CommunityShaders.dll on 2026-08-02: its GetRenderPasses
-                // thunk tests 1 << 42 against the flags at +0x38. It is the one
-                // flag that says the shape is not being drawn by the shader this
-                // whole module reasons about, and leaving it off this list is
-                // why two readings could not tell a vanilla eye from a CS one.
                 { F::kVertexLighting, "PBR(vertexLighting)" },
             };
             std::string out;
@@ -75,7 +56,6 @@ namespace OS::MaterialReading {
             }
             return out.empty() ? std::string{ "none" } : out;
         }
-
     }  // namespace
 
     std::string Describe(RE::BSLightingShaderProperty* a_prop) {
@@ -95,11 +75,6 @@ namespace OS::MaterialReading {
             TextureName(mat->rimSoftLightingTexture.get()),
             TextureName(mat->specularBackLightingTexture.get()));
 
-        // ⚠ THE DERIVED SLOT IS THE WHOLE POINT AND IT IS FEATURE GATED FOR THE
-        // REASON THE SWAP'S OWN FINISH PROBE RECORDS: these classes differ in
-        // SIZE, so reading +0xA0 off a material that does not have it is a read
-        // past the end of the allocation. Create() is virtual and returns the
-        // source's own type, so the feature is what says which type this is.
         switch (feature) {
             case RE::BSShaderMaterial::Feature::kGlowMap: {
                 auto* const glow = static_cast<RE::BSLightingShaderMaterialGlowmap*>(mat);
@@ -124,10 +99,6 @@ namespace OS::MaterialReading {
                 break;
         }
 
-        // The property's own half. An emissive that is live is the one way a
-        // material whose every slot checks out can still put a colour on screen
-        // that nobody asked for, and the flags are what decide whether any of
-        // the slots above are sampled at all.
         const auto* const emit = a_prop->emissiveColor;
         out += fmt::format(
             " | matAlpha={:.3f} specPower={:.1f} specScale={:.3f} propAlpha={:.3f}"
@@ -141,5 +112,4 @@ namespace OS::MaterialReading {
             a_prop->emissiveMult, FlagNames(a_prop));
         return out;
     }
-
 }  // namespace OS::MaterialReading

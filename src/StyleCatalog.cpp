@@ -10,16 +10,15 @@
 #include "Settings.h"
 #include "SlotMask.h"
 #include "StyleRef.h"
+#include "FUCK/FUCK_API.h"  // the reason's wording
 
 #include <algorithm>
-#include <bit>
 #include <cctype>
 #include <map>
 #include <string>
 #include <utility>
 
 namespace OS {
-
     namespace {
         bool ContainsCI(std::string_view a_hay, std::string_view a_needle) {
             if (a_needle.empty()) {
@@ -46,13 +45,6 @@ namespace OS {
             return nullptr;
         }
 
-        // The look identity of a weapon style: the NIF plus the alternate-texture
-        // swap over it. A shared NIF under a different texture set is a different
-        // look (the same blade retextured), so each MODS entry contributes both
-        // what is applied (the set, by FormID) and where (name3D/index3D), in
-        // stored order. The NIF path is case-folded - it is hand-authored across
-        // plugins. \x1f is SetDetector's separator; \x1e nests above it here to
-        // keep entries apart from the fields within one.
         std::string WeaponLookKey(RE::TESModelTextureSwap* a_swap) {
             if (!a_swap) {
                 return {};
@@ -79,10 +71,6 @@ namespace OS {
     }
 
     bool IsBoltAmmo(RE::TESAmmo* a_ammo) {
-        // See the header for why this is not TESAmmo::IsBolt() - that helper is
-        // an AE out-of-bounds read. Polarity is checked against the real enum
-        // (AMMO_DATA::Flag::kNonBolt = 1 << 2, RE/A/AMMO_DATA.h): the flag marks
-        // an ARROW, so a bolt is the flag's ABSENCE.
         return a_ammo &&
                a_ammo->GetRuntimeData().data.flags.none(RE::AMMO_DATA::Flag::kNonBolt);
     }
@@ -91,8 +79,6 @@ namespace OS {
         if (!a_form) {
             return std::nullopt;
         }
-        // As<> rather than a formType switch: it is the same check the engine's
-        // own RTTI does, and it yields the typed pointer the class needs anyway.
         if (auto* weap = a_form->As<RE::TESObjectWEAP>()) {
             // animType 0 (hand-to-hand) and anything unmapped come back nullopt
             // from ClassFromAnimType - a WEAP is not automatically styleable.
@@ -119,12 +105,7 @@ namespace OS {
         auto* player = RE::PlayerCharacter::GetSingleton();
         auto* skin   = player ? REAug::GetActorSkin(player) : nullptr;
 
-        // Hygiene filter: a style must fit at least one PLAYABLE race. At
-        // kDataLoaded the player still wears the main-menu default race, so
-        // filtering against player->GetRace() here silently indexes gear a
-        // UBE-race (or any custom-race) save can never render - and drops
-        // gear only such races CAN wear. Per-character fit is a FLAG
-        // (RefreshFit), never an index filter.
+        // Hygiene filter: a style must fit at least one playable race
         std::vector<RE::TESRace*> playableRaces;
         for (auto* race : dh->GetFormArray<RE::TESRace>()) {
             if (race && race->data.flags.any(RE::RACE_DATA::Flag::kPlayable)) {
@@ -132,9 +113,6 @@ namespace OS {
             }
         }
 
-        // [Debug] sDiagnosePlugin: trace, per matching ARMO, exactly where it
-        // enters or falls out of the catalog (the OS-45 "why is mod X missing?"
-        // tool). Off (empty) = zero overhead beyond one emptiness check per form.
         const std::string& diag      = Settings::GetSingleton().diagnosePlugin;
         const auto          diagMatch = [&](RE::TESObjectARMO* a_armo, const char* a_name) {
             if (diag.empty() || !a_armo) {
@@ -149,7 +127,7 @@ namespace OS {
         const auto diagFate = [](RE::TESObjectARMO* a_armo, const char* a_name,
                                  const char* a_fate) {
             auto* f = a_armo ? a_armo->GetFile(0) : nullptr;
-            spdlog::info("[diag/catalog] {:08X} '{}' [{}] slot=0x{:X} type={} -> {}",
+            spdlog::debug("[diag/catalog] {:08X} '{}' [{}] slot=0x{:X} type={} -> {}",
                          a_armo ? a_armo->GetFormID() : 0u, a_name ? a_name : "",
                          f ? f->GetFilename() : "?",
                          a_armo ? a_armo->GetSlotMask().underlying() : 0u,
@@ -184,11 +162,8 @@ namespace OS {
                 if (dhit) diagFate(armo, name, "DROP: no styleable slot");
                 continue;
             }
-            // A style must be able to RENDER on some possible player: at
-            // least one addon must fit a playable race (the engine's own
-            // check, armor-parent chain included). Filters child gear,
-            // creature armor, NPC-locked refits - which no player character
-            // could ever wear.
+            // A style must be able to render on some possible player: at least one addon must fit a playable race (the
+            // engine's own check, armor-parent chain included)
             if (!playableRaces.empty()) {
                 bool fits = false;
                 for (auto* arma : armo->armorAddons) {
@@ -229,9 +204,6 @@ namespace OS {
             items_.push_back(std::move(item));
         }
 
-        // The weapon dimension (WEAP + AMMO). Same catalog, same StyleItem,
-        // discriminated by weaponClass - see StyleCatalog.h. A weapon has no
-        // armature, so the playable-race walk above does not apply to it.
         const auto diagFormFate = [&](RE::TESBoundObject* a_form, const char* a_name,
                                       const char* a_fate) {
             if (diag.empty() || !a_form) {
@@ -241,7 +213,7 @@ namespace OS {
             if (!(a_name && ContainsCI(a_name, diag)) && !(f && ContainsCI(f->GetFilename(), diag))) {
                 return;
             }
-            spdlog::info("[diag/catalog] {:08X} '{}' [{}] -> {}", a_form->GetFormID(),
+            spdlog::debug("[diag/catalog] {:08X} '{}' [{}] -> {}", a_form->GetFormID(),
                          a_name ? a_name : "", f ? f->GetFilename() : "?", a_fate);
         };
 
@@ -268,11 +240,6 @@ namespace OS {
             item.name        = a_name;
             item.source      = item.key.modName;
             item.weaponClass = a_class;
-            // The preview grid renders from this without touching the form
-            // again; `model` was already validated non-empty above. The
-            // model's own alternate textures ride along (OS-192): the same
-            // subobject WeaponLookKey already treats as look identity, so
-            // "the same blade retextured" entries stop sharing one picture.
             item.modelPaths.push_back(model);
             if (auto captured = PreviewSwapCapture::FromModel(*swap);
                 !captured.empty()) {
@@ -290,8 +257,6 @@ namespace OS {
                 continue;
             }
             const char* name = weap->GetName();
-            // GetPlayable() is the engine's own virtual, so it reads kNonPlayable
-            // correctly on both runtimes. Mirrors the ARMO pass above.
             if (!weap->GetPlayable()) {
                 diagFormFate(weap, name, "DROP: not playable");
                 continue;
@@ -317,24 +282,6 @@ namespace OS {
             addWeaponStyle(ammo, name, ClassForAmmo(IsBoltAmmo(ammo)));
         }
 
-        // Collapse variants that are the same LOOK. "Iron Armor of Health" and
-        // plain "Iron Armor" share an addon set and look identical, so the
-        // browser must show LOOKS, not records. Key on the sorted ARMA pointer
-        // set; keep the first (usually the unenchanted base, which sorts
-        // earlier by FormID).
-        //
-        // Weapons have no addon set, so they key on (class, look) instead - the
-        // look being NIF + texture swap, see WeaponLookKey. NOT the name: that
-        // would keep every enchanted variant as its own row, which is the
-        // duplication this exists to remove, so two same-look weapons collapse
-        // even when named differently (you are picking a look, not a weapon).
-        // The class scopes the key because it is the dimension the user browses
-        // in: one mesh shipped as both a Dagger and a Sword is two reachable
-        // looks, and a flat key would strand the higher-FormID one in a browser
-        // that filters by class.
-        //
-        // FormID-ascending sort makes "keep the first" mean "keep the lowest
-        // FormID" for both dimensions in one pass.
         std::ranges::sort(items_, [](const StyleItem& a, const StyleItem& b) {
             return a.form->GetFormID() < b.form->GetFormID();
         });
@@ -344,10 +291,6 @@ namespace OS {
             std::ranges::sort(addons);
             return addons;
         };
-        // The maps remember WHICH kept row each key landed on, not merely that
-        // it was seen: a collapsed record has to be recorded on its
-        // representative's variantIds, or the Collection filter can only ever
-        // see the one record of the group that happened to sort first.
         std::vector<StyleItem>                                     unique;
         std::map<std::vector<RE::TESObjectARMA*>, std::size_t>     seen;
         std::map<std::pair<WeaponClass, std::string>, std::size_t> seenWeapon;  // (class, look)
@@ -380,7 +323,7 @@ namespace OS {
                 ++armorCollapsed;
             }
             if (!diag.empty() && (ContainsCI(it.name, diag) || ContainsCI(it.source, diag))) {
-                spdlog::info("[diag/catalog] {:08X} '{}' [{}] -> DROP: variant-collapsed "
+                spdlog::debug("[diag/catalog] {:08X} '{}' [{}] -> drop: variant-collapsed "
                              "(same {} as a kept, lower-FormID style)",
                              it.form->GetFormID(), it.name, it.source,
                              it.IsWeapon() ? "class + look (model + texture swap)" : "addon set");
@@ -417,10 +360,6 @@ namespace OS {
                      "preview grid.",
                      weaponPaths);
 
-        // Every form -> its look's row, so a Collection question about ANY
-        // record of a group (a preset naming the enchanted variant, say)
-        // reaches the row that group collapsed onto. Built here, after items_
-        // has settled, so no index can outlive the vector it points into.
         lookIndex_.clear();
         lookIndex_.reserve(items_.size() + armorCollapsed + weaponCollapsed);
         for (std::size_t i = 0; i < items_.size(); ++i) {
@@ -430,9 +369,6 @@ namespace OS {
             }
         }
 
-        // OS-26: flag styles whose plugin is newly added this launch, then
-        // persist the current plugin set as next launch's baseline. First run
-        // seeds silently (nothing flagged).
         std::vector<std::string> sources;
         sources.reserve(items_.size());
         for (auto& it : items_) {
@@ -443,8 +379,6 @@ namespace OS {
     }
 
     namespace {
-        // Owned-at-some-point, asked of the whole collapsed look rather than
-        // of the one record that represents it. See StyleItem::variantIds.
         bool LookCollected(const StyleItem& a_it, const Collection& a_collection) {
             if (a_collection.Knows(a_it.form->GetFormID())) {
                 return true;  // the common case: the representative itself
@@ -460,17 +394,6 @@ namespace OS {
         if (!LookCollected(a_item, collection)) {
             return false;  // never owned: absent, not new
         }
-        // ⚠ ACKNOWLEDGED IF **ANY** OWNED RECORD IS, which is deliberately the
-        // opposite quantifier to "new if any is unacknowledged". One row is one
-        // picture with one name, so one click settles it. The other rule would
-        // re-light a look the player has seen for years every time a WACCF
-        // re-issue or an enchanted variant of it first entered their pack, and
-        // the row would look identical each time.
-        //
-        // known && !IsNew IS "known and acknowledged", since IsNew is known &&
-        // not acknowledged. Spelled out rather than given a helper because the
-        // pair reads as a contradiction at a glance and the helper would hide
-        // that rather than answer it.
         const auto acknowledged = [&](RE::FormID a_id) {
             return collection.Knows(a_id) && !collection.IsNew(a_id);
         };
@@ -512,24 +435,6 @@ namespace OS {
             const char* edid = a_race->GetFormEditorID();
             return edid && *edid ? edid : "(unnamed)";
         }
-        // ⚠ THE ENGINE WEARS THE MALE MODEL WHEN THE FEMALE PATH IS EMPTY,
-        // and half of vanilla is authored on exactly that convention. Measured
-        // against the load order 2026-08-20: Skyrim.esm's StormCloakBootsAA
-        // ("Fur Boots") ships male='Armor\StormCloaks\BootsM_1.nif',
-        // female=NONE, and every female hold guard on screen is wearing it.
-        // Reading the empty path as "no female mesh" called 656 of 8631 armor
-        // styles kNoSex on a Bosmer female, which excluded them from the
-        // browser AND from set completion's candidate pool - the field report
-        // was "guard presets are missing shoes" and "we don't have fur boots
-        // in this load order", one cause. The fallback is ASYMMETRIC, female
-        // to male only: a female-only piece on a male renders nothing (the
-        // invisible-armour report every female-only mod page carries), so a
-        // male subject still requires the male path itself.
-        //
-        // One answerer for "which model slot will the engine use": the fit
-        // verdict and the card's path collector both ask HERE, because two
-        // readers of one rule drift in the gap - a style that fits but
-        // collects no mesh is a set completed with an invisible boot.
         const RE::TESModelTextureSwap* EffectiveBipedModel(RE::TESObjectARMA* a_arma,
                                                            int a_sexIdx) {
             if (!a_arma) {
@@ -561,28 +466,7 @@ namespace OS {
         if (!a_armo || !a_race) {
             return FitReason::kFits;  // fail open - never a false red
         }
-        // ⚠ THE ARMOUR RACE COUNTS TOO, AND ASKING ONLY ABOUT THE LITERAL RACE
-        // WAS WRONG BY FOUR STYLES IN TEN. TESRace::armorParentRace is the CK's
-        // Armor Race (RNAM), and it is what the ENGINE resolves an armature
-        // through when it dresses somebody. A custom body race points RNAM at
-        // DefaultRace precisely so ordinary armour works on it, and almost no
-        // armour mod lists the custom race in its own ARMA. So a character on
-        // one of those races got told that four in ten installed styles had "no
-        // armature", and the hide-unfit filter then took them off the page -
-        // which from the player's side is whole plugins going missing.
-        //
-        // Measured on the reference load order 2026-08-07: race
-        // '00UBE_DarkElfRace', 343 of 865 armor styles flagged, and NONE of them
-        // for the wrong gender. That count is the report "sometimes other esps
-        // are not appearing for the player or follower", and it explains the
-        // sometimes: it depends entirely on whether the subject's race is a
-        // custom one, so a follower on a vanilla race looked fine beside a
-        // player who did not.
-        //
-        // ⚠ ONE LEVEL, NOT A WALK. RNAM is where the engine looks and vanilla
-        // races point theirs at DefaultRace, whose own RNAM is itself. The
-        // identity guard is what stops that self-reference costing a second
-        // IsValidRace call on every armature of every style.
+        // The armour race counts too, and asking only about the literal race was wrong by four styles in ten
         RE::TESRace* const armorRace = a_race->armorParentRace;
         const auto         validFor  = [&](RE::TESObjectARMA* a_arma) {
             return a_arma->IsValidRace(a_race) ||
@@ -598,11 +482,8 @@ namespace OS {
                 return FitReason::kFits;  // the engine has a model to wear
             }
         }
-        // A race-valid armature with no model the engine would fall back to is
-        // exclusive to the other sex - trying it on renders nothing. After the
-        // female-to-male fallback above this is in practice a male subject and
-        // a female-only piece; the reverse direction wears the male mesh and
-        // counts as a fit, because that is what the engine puts on screen.
+        // A race-valid armature with no model the engine would fall back to is exclusive to the other sex - trying it
+        // on renders nothing
         return anyRaceValid ? FitReason::kNoSex : FitReason::kNoRace;
     }
 
@@ -620,10 +501,6 @@ namespace OS {
         if (!a_armo || !a_race) {
             return;
         }
-        // The same race question EvaluateFitFor asks, RNAM fallback included:
-        // the fallback carries 343 of 865 styles on the reference load order,
-        // so a collector without it blanks about 40% of the grid on a
-        // custom-race character.
         RE::TESRace* const armorRace = a_race->armorParentRace;
         bool               anySwap   = false;
         for (auto* arma : a_armo->armorAddons) {
@@ -636,26 +513,14 @@ namespace OS {
             if (!raceValid) {
                 continue;
             }
-            // The colour of a variant lives on THIS subobject: the record
-            // research found every field-named family (monk robes, Dunmer
-            // Outfit, LDD) as per-variant ARMAs sharing one NIF, each
-            // carrying its own alternate textures on the per-sex model
-            // (docs/superpowers/specs/2026-08-09-preview-grid-texture-swaps-design.md).
-            //
-            // The slot the ENGINE would dress, not the subject's literal one:
-            // EffectiveBipedModel is the same female-to-male fallback the fit
-            // verdict uses, and the swaps ride the model that is actually
-            // worn, so a unisex boot's card carries the male mesh and the
-            // male slot's alternate textures together.
             if (const auto* model = EffectiveBipedModel(arma, a_sexIdx)) {
                 a_out.emplace_back(model->GetModel());
                 a_swaps.push_back(PreviewSwapCapture::FromModel(*model));
                 anySwap = anySwap || !a_swaps.back().empty();
             }
         }
-        // Absent-when-empty: a scene with no swap anywhere must not carry a
-        // sized vector, so the disk key cannot grow a stray suffix and the
-        // byte-identity pin holds structurally.
+        // Absent-when-empty: a scene with no swap anywhere must not carry a sized vector, so the disk key cannot grow a
+        // stray suffix and the byte-identity pin holds structurally
         if (!anySwap) {
             a_swaps.clear();
         }
@@ -664,39 +529,27 @@ namespace OS {
     std::string StyleCatalog::FitReasonText(FitReason a_reason) {
         switch (a_reason) {
             case FitReason::kNoSex:
-                // Sourced from the fit cache's current SUBJECT (see
-                // RefreshFitFor), not necessarily the player.
-                return GetSingleton().fitSexIdx_ == RE::SEXES::kFemale ? "no female mesh"
-                                                                        : "no male mesh";
+                return GetSingleton().fitSexIdx_ == RE::SEXES::kFemale ? "$MFR_FitNoFemale"_T : "$MFR_FitNoMale"_T;
             case FitReason::kCrashed:
-                return "crashed the preview last time";
+                return "$MFR_FitCrashed"_T;
             default:  // kNoRace (and kFits, which never shows a tooltip)
-                return "no " + std::string(GetSingleton().FitRaceName()) + " armature";
+                {
+                    char buf[256]{};
+                    std::snprintf(buf, sizeof(buf), "$MFR_FitNoRace"_T, GetSingleton().FitRaceName());
+                    return buf;
+                }
         }
     }
 
     void StyleCatalog::RefreshFitFor(RE::TESRace* a_race, int a_sexIdx) {
         fitRace_   = a_race;
         fitSexIdx_ = a_sexIdx;
-        // The subject is the player iff these are literally the player's own
-        // live race+sex right now. RefreshFit() always passes exactly that,
-        // so it always lands here true. An NPC target's race/sex coinciding
-        // with the player's is a harmless false positive: EvaluateFitFor's
-        // result depends only on (race, sexIdx), so "clobbering" back to the
-        // player later would recompute byte-identical values anyway.
         auto* player        = RE::PlayerCharacter::GetSingleton();
         fitSubjectIsPlayer_ = player && a_race == player->GetRace() && a_sexIdx == PlayerSexIdx();
         if (!a_race) {
             Mannequin::Clear();
             return;
         }
-        // The mannequin's parts, resolved once for this target rather than
-        // per card (OS-204). ⚠ THE PLAYER'S OWN SKIN WHEN THE TARGET IS THE
-        // PLAYER, the race's otherwise: the skin identifies the BODY SYSTEM
-        // independently of the race, which is the point RefreshFit's own log
-        // line already makes, and an NPC target here has no live Actor* to
-        // ask. race->skin is the engine's own base-body answer, so the
-        // fallback is the engine's rather than a guess.
         Mannequin::Refresh(fitSubjectIsPlayer_ && player ? REAug::GetActorSkin(player)
                                                          : a_race->skin,
                            a_race, a_sexIdx);
@@ -706,19 +559,10 @@ namespace OS {
         for (auto& it : items_) {
             // A weapon has no armature to walk - it can only ever be kFits here.
             it.fitReason = it.IsWeapon() ? FitReason::kFits : EvaluateFitFor(it.Armo(), a_race, a_sexIdx);
-            // A style that crashed the preview last session is flagged
-            // regardless of race/sex fit - it must not be previewed again.
-            // GLOBAL (CrashGuard is not per-target): a crashing mesh crashes
-            // for any wearer, not just the subject this cache is for.
             if (CrashGuard::IsCrasher(it.key)) {
                 it.fitReason = FitReason::kCrashed;
             }
             it.fitsBody = it.fitReason == FitReason::kFits;
-            // The preview grid's scene, resolved here because this walk
-            // already knows the target's race and sex and runs on the main
-            // thread. kFits is the gate: an unfit style keeps no scene and
-            // its card draws the cross rather than a wrong-sex mesh
-            // (previewing those has crashed the skinning pass).
             if (!it.IsWeapon()) {
                 if (it.fitReason == FitReason::kFits) {
                     CollectArmourPaths(it.Armo(), a_race, a_sexIdx, it.modelPaths,
@@ -728,11 +572,8 @@ namespace OS {
                     it.swaps.clear();
                 }
             }
-            // Counted over ARMOR only, both sides of the ratio: this line reports
-            // the race/sex fit check, which weapons do not take part in, and
-            // including them would dilute it toward zero as the catalog grows.
-            // A weapon CAN still be flagged (kCrashed) - CrashGuard's own load
-            // line reports those.
+            // Counted over armor only, both sides of the ratio: this line reports the race/sex fit check, which weapons
+            // do not take part in, and including them would dilute it toward zero as the catalog grows
             if (it.IsWeapon()) {
                 continue;
             }
@@ -745,16 +586,11 @@ namespace OS {
             }
         }
         const char* edid = a_race->GetFormEditorID();
-        // ⚠ THE ARMOUR RACE IS NAMED IN THE LINE, and it is the only thing that
-        // tells a healthy custom-race character from the bug this used to have.
-        // A run reporting a high unfit count against a race whose RNAM is
-        // DefaultRace is the symptom; the same count against a race that IS its
-        // own armour race is a load order that genuinely has no armatures.
         auto* const armorRace = a_race->armorParentRace;
         const char* armorEdid = armorRace ? armorRace->GetFormEditorID() : nullptr;
-        spdlog::info("StyleCatalog: fit check vs race '{}' \"{}\" ({:08X}), armour race "
-                     "'{}', sex {}: {} of {} armor styles flagged may-not-fit ({} of them "
-                     "wrong-gender).",
+        spdlog::info(
+            "StyleCatalog: fit check vs race '{}' \"{}\" ({:08X}), armour race '{}', sex {}: {} of {} armour styles "
+            "may not fit ({} wrong sex)",
                      edid && *edid ? edid : "?", a_race->GetName(), a_race->GetFormID(),
                      armorEdid && *armorEdid ? armorEdid
                      : armorRace             ? "(unnamed)"
@@ -774,15 +610,8 @@ namespace OS {
     void StyleCatalog::RefreshFit() {
         auto* player = RE::PlayerCharacter::GetSingleton();
         RefreshFitFor(player ? player->GetRace() : nullptr, PlayerSexIdx());
-        // The skin identifies the BODY SYSTEM independently of the race - a
-        // body mod can ride on custom races (UBE_AllRace) or on a skin
-        // override; the pair answers which one this character uses. Only
-        // meaningful for the player (the only subject with a live Actor*
-        // here - an NPC target is refreshed from bare race+sex via
-        // RefreshFitFor, including "(away)" persisted assignees with no
-        // loaded Actor*), so it stays a player-only second log line rather
-        // than a parameter RefreshFitFor would have to accept and usually
-        // not have.
+        // The skin identifies the body system independently of the race - a body mod can ride on custom races
+        // (UBE_AllRace) or on a skin override; the pair answers which one this character uses
         if (player) {
             auto* skin = REAug::GetActorSkin(player);
             spdlog::info("StyleCatalog: player skin {:08X} '{}'.", skin ? skin->GetFormID() : 0,
@@ -791,43 +620,23 @@ namespace OS {
     }
 
     void StyleCatalog::EnsureFitCurrent() {
-        // Only self-heals the PLAYER's cache after a live race change
-        // (RaceMenu). Gated on fitSubjectIsPlayer_ (see RefreshFitFor): once
-        // the editor targets an NPC, this must NOT clobber that deliberate
-        // cache back to the player just because it happened to run (e.g. at
-        // editor open) while the NPC target's cache was live - restoring the
-        // player's cache is the editor's job (RefreshFit() on target-switch-
-        // back / close), not this self-heal's. When no NPC target is ever
-        // selected, fitSubjectIsPlayer_ is always true and this behaves
-        // exactly as before.
+        // Only self-heals the PLAYER's cache after a live race change (RaceMenu)
         if (!fitSubjectIsPlayer_) {
-            spdlog::info("StyleCatalog: fit cache check declined - subject is not the "
-                         "player (cached '{}'). A race change will not be picked up "
-                         "until the editor puts the player back.",
+            spdlog::info("StyleCatalog: fit cache check skipped, as the subject isn't the player (cached '{}')",
                          RaceEdid(fitRace_));
             return;
         }
         auto* player = RE::PlayerCharacter::GetSingleton();
         auto* race   = player ? player->GetRace() : nullptr;
-        // ⚠ SEX COUNTS TOO, AND IT DID NOT BEFORE. showracemenu changes sex as
-        // readily as race, EvaluateFitFor reads both, and the tooltip says "no
-        // female mesh" off fitSexIdx_ - so a sex swap left every one of those
-        // three answering for the character who used to be there.
         const int sex = PlayerSexIdx();
-        // ⚠ TWO SOURCES FOR THE RACE, AND THEY ARE PRINTED SEPARATELY ON
-        // PURPOSE. Actor::GetRace() and the actor base's own race are the two
-        // answers to "what race is the player", and this cache self-heals off
-        // the first one only. Field evidence 2026-08-07: RaceMenu erased its
-        // head-morph registry at 07:40 and started attaching vanilla-path
-        // armour, and the fit check sixteen minutes later still named the UBE
-        // race - so either nothing changed or one of these two lags the other.
-        // Printing both costs a pointer read and tells those apart in one run.
+        // Two sources for the race, and they are printed separately on purpose
         auto* const baseRace = player && player->GetActorBase()
                                    ? player->GetActorBase()->GetRace()
                                    : nullptr;
         const bool  stale    = race && (race != fitRace_ || sex != fitSexIdx_);
-        spdlog::info("StyleCatalog: fit cache check - actor race '{}' ({:08X}), base race "
-                     "'{}' ({:08X}), sex {}; cached race '{}', sex {} -> {}.",
+        spdlog::debug(
+            "StyleCatalog: fit cache check: actor race '{}' ({:08X}), base race '{}' ({:08X}), sex {}; cached race "
+            "'{}', sex {} -> {}",
                      RaceEdid(race), race ? race->GetFormID() : 0, RaceEdid(baseRace),
                      baseRace ? baseRace->GetFormID() : 0,
                      sex == RE::SEXES::kFemale ? "F" : "M", RaceEdid(fitRace_),
@@ -858,12 +667,6 @@ namespace OS {
             if (a_favoritesOnly && !Favorites::IsFavorite(a_it.key)) {
                 return false;
             }
-            // Unfit styles are NEVER hidden (detection has false positives, and
-            // silently missing items read as a broken catalog) - they render
-            // red instead. See research/ube-fit-detection.md.
-            //
-            // A sword is neither light, heavy nor clothing - the armor-class
-            // filter cannot judge one.
             if (!a_it.IsWeapon() && a_armorType >= 0 &&
                 a_it.armorType != static_cast<std::uint8_t>(a_armorType)) {
                 return false;
@@ -889,7 +692,7 @@ namespace OS {
                 out.push_back(&it);
             }
         }
-        // Newly-added-plugin styles float to the top (OS-26), then name-ascending.
+        // Newly-added-plugin styles float to the top, then name-ascending.
         std::ranges::sort(out, [](const StyleItem* a, const StyleItem* b) {
             if (a->isRecent != b->isRecent) {
                 return a->isRecent;
@@ -910,13 +713,6 @@ namespace OS {
             if (it.IsWeapon() || ((mask >> it.primaryBit) & 1u)) {
                 continue;
             }
-            // ⚠⚠ THE BROWSER'S OWN DROP, COPIED EXACTLY. Matches() deliberately
-            // never judges fit, because the browser wants unfit rows drawn red
-            // rather than missing. The browser then erases them itself when
-            // bBrowserHideUnfit is on, and this mask has to make the same cut
-            // or it lights a slot on an item the pane will not show. Crashers
-            // are left in, because the browser leaves them in too: it draws
-            // them and blocks the click.
             if (a_hideUnfit && !it.fitsBody) {
                 continue;
             }
@@ -927,4 +723,18 @@ namespace OS {
         return mask;
     }
 
+    std::uint32_t StyleCatalog::WeaponMatchMask(bool a_collectedOnly) const {
+        std::uint32_t mask       = 0;
+        auto&         collection = Collection::GetSingleton();
+        for (const auto& it : items_) {
+            if (!it.IsWeapon()) {
+                continue;
+            }
+            const auto bit = static_cast<std::uint32_t>(*it.weaponClass);
+            if (((mask >> bit) & 1u) == 0 && Matches(it, "", a_collectedOnly, -1, false, collection)) {
+                mask |= 1u << bit;
+            }
+        }
+        return mask;
+    }
 }  // namespace OS

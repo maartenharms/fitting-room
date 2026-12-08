@@ -53,13 +53,10 @@ int main() {
 
     {  // a name becomes a filename, and cannot escape the schemes folder
         CHECK(DyeSchemes::FileNameFor("Nightingale") == "Nightingale.json");
-        // Separators and traversal are the whole risk: the name is free text
-        // typed by the user and it is about to be pasted into a path.
         CHECK(DyeSchemes::FileNameFor("../../evil") != "../../evil.json");
         CHECK(DyeSchemes::FileNameFor("../../evil").find('/') == std::string::npos);
         CHECK(DyeSchemes::FileNameFor("a\\b").find('\\') == std::string::npos);
         CHECK(DyeSchemes::FileNameFor("a:b").find(':') == std::string::npos);
-        // A name with nothing usable left still has to produce SOME file.
         CHECK(!DyeSchemes::FileNameFor("///").empty());
         CHECK(DyeSchemes::FileNameFor("///") != ".json");
     }

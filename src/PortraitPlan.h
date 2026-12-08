@@ -4,12 +4,9 @@
 #include <cstring>
 #include <cstdint>
 
-// The pure half of the portrait capture: crop-rect arithmetic and pixel-row
-// conversion, engine-free so PortraitPlanTests can pin them. The D3D half
-// (backbuffer copy, mapping, the PNG hand-off) lives in Portrait.cpp and
-// stays out of here.
+// The pure half of the portrait capture: crop-rect arithmetic and pixel-row conversion, engine-free so
+// PortraitPlanTests can pin them
 namespace OS::PortraitPlan {
-
     struct CropRect {
         std::uint32_t x{ 0 };
         std::uint32_t y{ 0 };
@@ -20,13 +17,6 @@ namespace OS::PortraitPlan {
         friend bool operator==(const CropRect&, const CropRect&) = default;
     };
 
-    // A square crop centred on the projected head, sized from the projected
-    // head radius. a_headRadiusPx is the head bound's radius in pixels; the
-    // factor widens it to a head-and-shoulders portrait rather than a
-    // skull-tight one. Everything clamps: the size to [a_minSize, the
-    // shorter screen edge], the origin so the square stays on screen even
-    // for a head framed at the edge. A zero radius (projection failed, head
-    // behind the camera) is an invalid rect the caller skips.
     [[nodiscard]] inline CropRect HeadCrop(float a_centerXPx, float a_centerYPx,
                                            float a_headRadiusPx,
                                            std::uint32_t a_screenW,
@@ -83,9 +73,8 @@ namespace OS::PortraitPlan {
         return out;
     }
 
-    // Convert one source pixel to RGBA8 with alpha forced opaque (a portrait
-    // has no business being translucent; HDR backbuffers carry junk alpha).
-    // a_src points at the pixel; stride is the caller's business.
+    // Convert one source pixel to RGBA8 with alpha forced opaque (a portrait has no business being translucent; HDR
+    // backbuffers carry junk alpha). a_src points at the pixel; stride is the caller's business
     inline void ConvertPixel(PixelLayout a_layout, const std::uint8_t* a_src,
                              std::uint8_t* a_dst) {
         const auto clamp8 = [](float a_v) {
@@ -134,5 +123,4 @@ namespace OS::PortraitPlan {
         }
         return 0;
     }
-
 }  // namespace OS::PortraitPlan

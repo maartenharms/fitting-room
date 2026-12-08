@@ -6,17 +6,9 @@
 #include <set>
 
 namespace OS::RuleCodec {
-
     using namespace OS::Rules;
 
     namespace {
-        // Frozen public vocabulary for rules.json / rule packs - append only.
-        // No default: an appended ConditionKind that misses a case here is a
-        // compiler warning (C4062/-Wswitch), and falls through to "" rather
-        // than to some OTHER real kind's name - so a forgotten case degrades
-        // to "unrecognised, clause skipped" on the next load instead of
-        // silently becoming a different, valid condition. Same discipline as
-        // WeaponSlots.h's ClassJsonName.
         constexpr const char* KindName(ConditionKind a_k) {
             switch (a_k) {
             case ConditionKind::kLocation:  return "location";
@@ -38,39 +30,10 @@ namespace OS::RuleCodec {
             return "";  // a case missed above, or an out-of-range enum value
         }
 
-        // Case-sensitive reverse lookup of KindName, DERIVED from it by loop
-        // rather than hand-duplicated in a parallel if-chain: one table, not
-        // two, so the encode and decode directions cannot silently drift
-        // apart. Same shape as WeaponSlots.h's ClassFromJsonName.
-        //
-        // The empty-string guard matters even though no case above currently
-        // returns "": it is what keeps a FUTURE forgotten case (which then
-        // encodes as "kind": "") from matching anything on decode, rather
-        // than silently resolving to whichever kind's name happens to be
-        // empty.
         std::optional<ConditionKind> KindFromName(const std::string& a_s) {
             if (a_s.empty()) {
                 return std::nullopt;
             }
-            // ⚠⚠ THE BOUND USED TO BE THE LAST ENUMERATOR BY HAND, AND THAT WAS
-            // A TRAP WITH A SILENT FAILURE. It read kAdvanced while that was
-            // last; kDialogue, kRegion and kVampire were appended after it, and
-            // each time the bound had to be moved by whoever noticed. Forgetting
-            // makes every clause using the new kind decode as "unknown" and get
-            // DROPPED ON LOAD - a rule quietly loses a condition and starts
-            // matching things it should not, with no build error and no log
-            // line. The compiler cannot see a runtime loop bound.
-            //
-            // It walks the whole underlying range instead. KindName has no
-            // default case, so a kind nobody named returns "" through its own
-            // fallthrough, and the empty check below skips it. Casting an
-            // out-of-range value to an enum with a fixed uint8_t underlying
-            // type is well defined for the whole of that type's range, so this
-            // is not reading past anything.
-            //
-            // The result: adding an enumerator now costs exactly one line in
-            // KindName, and the switch there has no default, so FORGETTING that
-            // line is a compiler warning rather than a data loss.
             for (std::uint16_t i = 0; i <= 0xFFu; ++i) {
                 const auto  k    = static_cast<ConditionKind>(static_cast<std::uint8_t>(i));
                 const char* name = KindName(k);
@@ -102,12 +65,6 @@ namespace OS::RuleCodec {
             if (id.isString()) {
                 const std::string s = id.asString();
                 const char* begin = s.c_str();
-                // Always hex, regardless of a "0x" prefix: every FormID in
-                // Skyrim tooling is hex, and this codec's own writer
-                // (FormToJson above) always emits "0x%06X". A base-10
-                // fallback for an unprefixed string would silently mis-target
-                // any hand-typed id - JsonCodec.cpp:207,227,233,266 all parse
-                // the same "id" key as base 16 unconditionally.
                 if (s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
                     begin += 2;
                 }
@@ -155,17 +112,6 @@ namespace OS::RuleCodec {
                 Json::Value e(Json::objectValue);
                 if (entry.kind == SlotEntry::Kind::kHide) {
                     e["hide"] = true;
-                    // ⚠ AND THE STYLE THE HIDE COVERS, when it covers one. The
-                    // overlay row's left click hides a styled slot by tucking
-                    // its key under the hide and hands it back on the way out
-                    // (RuleModel.h, ToggleOverlayHide), which was lossless in
-                    // memory and lost through the file until this line.
-                    //
-                    // Deliberately NOT a kRulesVersion bump, for the reason the
-                    // "show" key below states: the reader takes "hide" first, so
-                    // an older build parses the entry correctly and loses only
-                    // the covered key, whereas a bump would make it refuse the
-                    // whole file.
                     if (!entry.style.Empty()) {
                         e["style"] = FormToJson(FormKey{ entry.style.modName,
                                                          entry.style.localFormID });
@@ -174,32 +120,8 @@ namespace OS::RuleCodec {
                     e["style"] = FormToJson(FormKey{ entry.style.modName,
                                                      entry.style.localFormID });
                 } else {
-                    // ⚠ kPassthrough used to be dropped here, on the reasoning
-                    // that it "carries no instruction". That was true while a
-                    // single winning rule supplied the whole overlay. It stopped
-                    // being true when composition went additive: overlays now
-                    // merge per slot with the highest-priority rule winning, so
-                    // an explicit passthrough on a higher-priority rule is what
-                    // OVERRIDES a lower-priority rule's hide. That is the entire
-                    // mechanism behind the Headgear control's "Shown" state and
-                    // behind the helmet pack's combat rule.
-                    //
-                    // Dropping it meant "Shown" silently reverted to "Default"
-                    // on the next save/load - it survived in memory and vanished
-                    // through the codec, which is the worst shape a bug like
-                    // this can take.
-                    //
-                    // Deliberately NOT a kRulesVersion bump: an older build
-                    // reading this key logs "neither hide nor style, skipped"
-                    // and loses only those entries, whereas a version bump would
-                    // make it refuse the whole file.
                     e["show"] = true;
                 }
-                // The KEY is the biped slot number (30 to 61), never the
-                // internal bit index. JsonCodec.cpp:75 writes `bit + 30` for
-                // outfit slots for the same reason: a user hand-editing a
-                // rules file, and every author writing a rule pack, works in
-                // the numbers the Creation Kit shows.
                 ov[std::to_string(bit + 30u)] = e;
             }
             v["overlay"] = ov;
@@ -210,6 +132,9 @@ namespace OS::RuleCodec {
             Json::Value cv(Json::objectValue);
             cv["kind"]   = KindName(c.kind);
             cv["negate"] = c.negate;
+            if (c.orNext) {
+                cv["or"] = true;
+            }
             switch (c.kind) {
             case ConditionKind::kLocation:
                 cv["keyword"] = FormToJson(c.form);
@@ -255,12 +180,6 @@ namespace OS::RuleCodec {
         if (a_json["enabled"].isBool()) {
             a_out.enabled = a_json["enabled"].asBool();
         }
-        // isInt(), not isIntegral(): isIntegral() accepts any jsoncpp numeric
-        // type representing a whole number, including ones wider than a
-        // 32-bit int, and asInt() asserts (throws - this build has
-        // JSON_USE_EXCEPTION=1) if the value doesn't actually fit. A
-        // hand-typed "priority": 9999999999 must degrade to "ignored", not
-        // crash the load.
         if (a_json["priority"].isInt()) {
             a_out.priority = a_json["priority"].asInt();
         }
@@ -277,9 +196,6 @@ namespace OS::RuleCodec {
         const auto& ov = a_json["overlay"];
         if (ov.isObject()) {
             for (const auto& key : ov.getMemberNames()) {
-                // Keys are biped slot numbers 30 to 61; convert to the
-                // internal bit index. Anything outside that range is a typo in
-                // a hand-edited file: skip the entry, keep the rule.
                 std::uint32_t slot = 0;
                 const auto res = std::from_chars(key.c_str(), key.c_str() + key.size(), slot);
                 if (res.ec != std::errc{} || slot < 30u || slot > 61u) {
@@ -291,13 +207,6 @@ namespace OS::RuleCodec {
                 }
                 const std::uint32_t bit = BitForEditorSlot(slot);
                 const auto& e = ov[key];
-                // A hand-editor's most likely shorthand mistake is a bare
-                // value ("30": "hide") instead of an object. jsoncpp's
-                // operator[] on a non-object/non-null Value asserts (throws,
-                // JSON_USE_EXCEPTION=1 in this build), so this guard MUST run
-                // before e["hide"]/e["style"] are indexed at all - the
-                // conditions loop below already guards its array elements the
-                // same way.
                 if (!e.isObject()) {
                     if (a_warnings) {
                         a_warnings->push_back("rule " + a_out.id + ": overlay slot " +
@@ -308,11 +217,6 @@ namespace OS::RuleCodec {
                 SlotEntry entry;
                 if (e["hide"].isBool() && e["hide"].asBool()) {
                     entry.kind = SlotEntry::Kind::kHide;
-                    // The style this hide covers, if the file carries one. A
-                    // bad form here is dropped rather than refused: the hide is
-                    // the instruction and it stands on its own, so a covered
-                    // key from a mod that is gone costs the show-again step its
-                    // style and nothing else.
                     if (FormKey covered; e["style"].isObject() &&
                                          JsonToForm(e["style"], covered)) {
                         entry.style = StyleRefKey{ covered.modName, covered.localFormID };
@@ -330,10 +234,6 @@ namespace OS::RuleCodec {
                     entry.kind  = SlotEntry::Kind::kStyle;
                     entry.style = StyleRefKey{ f.modName, f.localFormID };
                 } else if (e["show"].isBool() && e["show"].asBool()) {
-                    // An explicit "do not hide this slot", which under additive
-                    // composition overrides a LOWER-priority rule's hide. See
-                    // the encoder's note for why this is a real instruction and
-                    // not just an absent one.
                     entry.kind = SlotEntry::Kind::kPassthrough;
                 } else {
                     if (a_warnings) {
@@ -350,6 +250,18 @@ namespace OS::RuleCodec {
         const auto& conds = a_json["conditions"];
         if (conds.isArray()) {
             for (const auto& cv : conds) {
+                // A clause that is skipped must not widen the group before it
+                struct CloseGroupOnSkip {
+                    std::vector<Condition>& kept;
+                    std::size_t             before;
+                    bool                    joinsNext;
+                    ~CloseGroupOnSkip() {
+                        if (kept.size() == before && !joinsNext && !kept.empty()) {
+                            kept.back().orNext = false;
+                        }
+                    }
+                } closeGroupOnSkip{ a_out.conditions, a_out.conditions.size(),
+                                    cv.isObject() && cv["or"].isBool() && cv["or"].asBool() };
                 if (!cv.isObject() || !cv["kind"].isString()) {
                     continue;
                 }
@@ -366,6 +278,9 @@ namespace OS::RuleCodec {
                 c.kind = *kind;
                 if (cv["negate"].isBool()) {
                     c.negate = cv["negate"].asBool();
+                }
+                if (cv["or"].isBool()) {
+                    c.orNext = cv["or"].asBool();
                 }
                 switch (c.kind) {
                 case ConditionKind::kLocation:
@@ -416,9 +331,6 @@ namespace OS::RuleCodec {
                     c.endHour   = cv["end"].asFloat();
                     break;
                 case ConditionKind::kWornSlot:
-                    // isUInt(), not isIntegral(): a negative "slot" passes
-                    // isIntegral() and asserts (throws) inside asUInt() - the
-                    // same precondition-mismatch bug as "priority" above.
                     if (!cv["slot"].isUInt()) {
                         if (a_warnings) {
                             a_warnings->push_back("rule " + a_out.id +
@@ -480,13 +392,6 @@ namespace OS::RuleCodec {
         const auto& versionField = a_root["version"];
         int         version      = 0;
         if (!versionField.isNull()) {
-            // isInt(), not isIntegral(): a "version" that IS numeric but out
-            // of int range would otherwise assert inside asInt() below - the
-            // same precondition-mismatch bug class as "priority" and "slot"
-            // in JsonToRule. A non-numeric "version" (string, bool, array,
-            // object) is rejected outright rather than silently read as
-            // version 0 ("ancient file, load everything"), which is the
-            // inverse of what this gate exists to protect against.
             if (!versionField.isInt()) {
                 a_error = "rules file \"version\" field is not a valid integer; nothing loaded";
                 return false;
@@ -524,5 +429,4 @@ namespace OS::RuleCodec {
         }
         return true;
     }
-
 }  // namespace OS::RuleCodec

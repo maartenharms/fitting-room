@@ -25,23 +25,10 @@ int main() {
     using OS::WithPreviewActive;
     using OS::WithPreviewSlots;
 
-    // ---- the message ids ---------------------------------------------------
-    // ⚠ A MULTI-CHAR LITERAL IS AN INTEGER AND A TYPO IN ONE IS SILENT. It
-    // compiles, it has a value, and the only symptom is a message nobody
-    // receives - which reads identically to "Apparel Preview is not installed",
-    // the case this contract is already designed to tolerate. Spelling the two
-    // numbers out is the only thing that makes a wrong character fail loudly.
-    // (These are also the bytes to search a built DLL for; searching for the
-    // ASCII spelling of a multi-char literal returns a confident false
-    // negative, which cost one wrong conclusion on 2026-08-06.)
     CHECK(kPreviewStateMsg == 0x41505056u);  // 'APPV'
     CHECK(kPreviewSlotsMsg == 0x4150534Du);  // 'APSM'
     CHECK(kPreviewStateMsg != kPreviewSlotsMsg);
 
-    // ---- 'APPV' decodes exactly as it always did ---------------------------
-    // This block is a compatibility pin, not a new behaviour. Fitting Room
-    // 0.4.0 and earlier apply these same rules, so anything that changes here
-    // changes what an OLDER Fitting Room does with a NEWER Apparel Preview.
     {
         const std::uint8_t on  = 1;
         const std::uint8_t off = 0;
@@ -50,11 +37,6 @@ int main() {
         CHECK(!DecodePreviewActive(nullptr, 1));
         CHECK(!DecodePreviewActive(&on, 0));
 
-        // ⚠ THE CASE THE WHOLE TWO-MESSAGE DESIGN EXISTS FOR. A five-byte
-        // 'APPV' - the payload we would have sent had the mask gone INSIDE this
-        // message - reads as "no preview". An older Fitting Room does exactly
-        // this, which would have switched its worn-mask stand-down off and
-        // brought OS-141 back the moment someone updated Apparel Preview first.
         const std::uint8_t wide[5] = { 1, 0x04, 0, 0, 0 };
         CHECK(!DecodePreviewActive(wide, sizeof(wide)));
     }
@@ -78,16 +60,9 @@ int main() {
     {
         // Nothing live: paint everything.
         CHECK(DyeSkipMask(ApparelPreviewState{ false, false, 0 }) == 0u);
-        // Not live, but a mask left over from the last preview. Still paint
-        // everything: the geometry went back when the preview ended.
         CHECK(DyeSkipMask(ApparelPreviewState{ false, true, 0x04 }) == 0u);
 
-        // ⚠ THE LINE THAT KEEPS THE FIX FROM BEING WORSE THAN THE BUG. A live
-        // preview whose slots we cannot name skips NOTHING. Returning "all
-        // bits" here would strip the dye off the whole outfit for as long as
-        // the mouse rests on an inventory row.
         CHECK(DyeSkipMask(ApparelPreviewState{ true, false, 0 }) == 0u);
-        // ...and it stays zero even if a stale mask is sitting in the field.
         CHECK(DyeSkipMask(ApparelPreviewState{ true, false, 0xFFFFFFFF }) == 0u);
 
         // Live and named: skip exactly those bits.
@@ -125,9 +100,6 @@ int main() {
 
     // ---- the sequence, which is where a half-update would show -------------
     {
-        // Apparel Preview publishes mask FIRST, then the active flag, before
-        // every refresh. Walk that order and check the walk never sees a pair
-        // that would paint the previewed slot.
         std::uint64_t w = 0;
 
         w = WithPreviewSlots(w, 0x04);  // 'APSM': previewing on the body
@@ -140,12 +112,8 @@ int main() {
         w = WithPreviewActive(w, true);  // 'APPV': and now it is live
         CHECK(DyeSkipMask(UnpackPreviewState(w)) == 0x04u);
 
-        // ⚠ THE FAILURE THIS BLOCK IS FOR: if 'APPV' reset the mask, the skip
-        // would be zero here and OS-145 would look unfixed while every test on
-        // the individual pieces still passed.
         CHECK(UnpackPreviewState(w).slotMask == 0x04u);
 
-        // Hover moves to a helmet: mask first again, flag unchanged.
         w = WithPreviewSlots(w, 0x01);
         CHECK(DyeSkipMask(UnpackPreviewState(w)) == 0x01u);
         CHECK(UnpackPreviewState(w).active);
@@ -154,16 +122,13 @@ int main() {
         w = WithPreviewSlots(w, 0);
         w = WithPreviewActive(w, false);
         CHECK(DyeSkipMask(UnpackPreviewState(w)) == 0u);
-        // The known bit survives, because it is a fact about the SENDER rather
+        // The known bit survives, because it is a fact about the sender rather
         // than about this preview.
         CHECK(UnpackPreviewState(w).slotsKnown);
     }
 
     // ---- an Apparel Preview too old to send 'APSM' -------------------------
     {
-        // Only 'APPV' ever arrives. The mask stays unknown for the whole
-        // session, so the dye walk behaves exactly as it did before OS-145
-        // rather than guessing.
         std::uint64_t w = 0;
         w               = WithPreviewActive(w, true);
         CHECK(UnpackPreviewState(w).active);
@@ -175,10 +140,6 @@ int main() {
 
     // ---- the editor-open self-heal ----------------------------------------
     {
-        // NotifyApparelPreview latches the whole word to zero. Check that zero
-        // is the fail-safe reading rather than a state that skips something:
-        // an Apparel Preview that has crashed must not leave a slot exempt from
-        // its own dye until the game restarts.
         const auto healed = UnpackPreviewState(0);
         CHECK(!healed.active);
         CHECK(!healed.slotsKnown);

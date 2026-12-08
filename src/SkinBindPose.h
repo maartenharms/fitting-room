@@ -1,28 +1,5 @@
 #pragma once
 
-// Where a skinned mesh actually stands, as pure arithmetic.
-//
-// The engine draws a skinned vertex at `sum_i w_i * boneWorld_i * skinToBone_i * v`
-// and never consults the shape's own node transform. A card loads the NIF on its
-// own and draws the vertex buffer, which asserts that product is the identity.
-// For most armour it is, because the author built in body space. For some it is
-// not, and then the card draws the mesh wherever the author happened to be
-// working while the game keeps drawing it on the body.
-//
-// ⚠⚠ MEASURED BEFORE IT WAS WRITTEN (2026-08-20), on the file the field report
-// named. `practical_pirate_male_1.nif` puts `pirate_male` at z -86.79..-3.81, and
-// its `preview.boxes` line reported item z -86.79..-3.81, agreeing to two
-// decimals: the loader was drawing exactly what the file says. Every one of that
-// file's 23 and 21 bones gives boneWorld * skinToBone = (0, -1.547, 120.344),
-// spread 0.008, so the correction is ONE rigid transform rather than a per-vertex
-// sum. The female mesh of the same armour gives the identity on all six of its
-// shapes, including a 39-bone SMP skirt, which is why three cards in four are
-// already right and why applying this changes nothing on them.
-//
-// Kept out of MeshExtractor for PreviewFilter.h's reason: no test compiles the
-// engine side, so the decidable part lives here and is pinned by test. The engine
-// side's only job is to gather the per-bone products and hand them over.
-
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -30,7 +7,6 @@
 #include <span>
 
 namespace OS::SkinBindPose {
-
     // A NiTransform without the engine: row-major 3x3, translation, uniform scale.
     struct Transform {
         std::array<float, 9> rotate{ 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f };
@@ -61,16 +37,11 @@ namespace OS::SkinBindPose {
         return out;
     }
 
-    // ⚠ TWO EPSILONS, BECAUSE THE COMPONENTS ARE NOT IN THE SAME UNITS. Rotation
-    // entries and scale are around 1; translations are in game units and run to
-    // 120 on the file this was measured against. One shared threshold would either
-    // wave through a real rotation disagreement or reject an ordinary rounding
-    // difference in a translation.
     inline constexpr float kRotationEpsilon    = 0.01f;
     inline constexpr float kTranslationEpsilon = 0.50f;
 
     // How far the per-bone products disagree with each other. Returned as the pair
-    // rather than one number so a log line can say WHICH kind of disagreement.
+    // rather than one number so a log line can say which kind of disagreement.
     struct Disagreement {
         float rotation{ 0.0f };
         float translation{ 0.0f };
@@ -107,10 +78,7 @@ namespace OS::SkinBindPose {
             return false;
         }
         for (std::size_t i = 0; i < 3; ++i) {
-            // ⚠ A TIGHTER BAR THAN kTranslationEpsilon ON PURPOSE. That one asks
-            // "do these bones agree", which tolerates rounding across a bone list.
-            // This one asks "is there anything to correct", and half a unit of
-            // silent drift on every armour card is not nothing.
+            // A tighter bar than kTranslationEpsilon on purpose
             if (std::fabs(a_xf.translate[i]) > 0.01f) {
                 return false;
             }
@@ -132,12 +100,6 @@ namespace OS::SkinBindPose {
         std::size_t  bones{ 0 };
     };
 
-    // ⚠⚠ IT DECLINES RATHER THAN GUESSES, AND THE CALLER MUST LOG THE DECLINE.
-    // kPosed means the file's bones are not at bind pose relative to each other,
-    // so no single transform puts the shape right and a per-vertex weighted sum
-    // would be the only honest answer. Correcting it with the first bone's product
-    // would move a mesh by a number nobody measured. A refused branch and an absent
-    // branch read the same in a log, so the decline has to name itself.
     [[nodiscard]] inline Decision Decide(std::span<const Transform> a_perBone) {
         Decision out{};
         out.bones = a_perBone.size();
@@ -165,5 +127,4 @@ namespace OS::SkinBindPose {
         default:                return "?";
         }
     }
-
 }

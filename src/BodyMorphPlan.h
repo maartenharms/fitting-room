@@ -11,7 +11,6 @@
 #include <vector>
 
 namespace OS {
-
     struct BodyMorphValue {
         std::string name;
         float       value{ 0.0f };
@@ -60,30 +59,6 @@ namespace OS {
                (a_slider.bigValue - a_slider.smallValue) * weight;
     }
 
-    // ---- push-up, which is a recipe per body and not one slider ---------------
-    //
-    // ⚠⚠ MEASURED WITH tools/tri_morphs.py, NEVER GUESSED. A morph name the
-    // body does not carry is a SILENT no-op through SetMorph, so a wrong string
-    // here is a feature that ships doing nothing. On the reference load order,
-    // 2026-08-26:
-    //
-    //   CBBE  femalebody.tri           97 morphs   PushUp, BreastCleavage
-    //   3BA   femalebody.tri          154 morphs   PushUp, BreastCleavage
-    //   UBE   femalebody_tangent.tri  238 morphs   NEITHER
-    //
-    // ⚠⚠ AND THE ' n|p' IS PART OF THE NAME. UBE spells a bidirectional slider
-    // 'BreastsCupSag n|p'. It is not two morphs with N and P suffixes and it is
-    // not 'BreastsCupSag'. Read straight out of the tri, quoted, because every
-    // plausible guess at that suffix is wrong and fails silently.
-    //
-    // ⚠ NEGATIVE LIFTS on the two that point downward by default: sag going
-    // negative raises the breast and gap width going negative closes the
-    // cleavage. A positive value on either is the opposite of the feature.
-    //
-    // ⚠ THIS COMPOUNDS with whatever BodySlide already baked into the body.
-    // It adds lift on top of the player's own preset and cannot dial an
-    // armour's built-in push-up back down, so the copy says "adds" and never
-    // "sets".
     [[nodiscard]] inline std::vector<BodyMorphValue> PushUpIngredients(
         BodyFamily a_family) {
         switch (a_family) {
@@ -103,17 +78,12 @@ namespace OS {
         return {};
     }
 
-    // What the editor asks before it draws the control at all. The row is
-    // HIDDEN on a body with no recipe rather than shown doing nothing, so this
-    // and the plan below must never disagree; the suite checks that they agree
-    // for every family.
+    // What the editor asks before it draws the control at all
     [[nodiscard]] inline bool HasPushUpRecipe(BodyFamily a_family) {
         return !PushUpIngredients(a_family).empty();
     }
 
-    // ⚠ ONE RECIPE SCALED, NOT A SECOND RECIPE. Subtle is the same
-    // ingredients nearer zero, so there is one set of values to eyeball in game
-    // instead of one per level, and the sign of every ingredient is preserved.
+    // One recipe scaled, not a second recipe
     [[nodiscard]] inline float PushUpStrength(PushUpMode a_mode) {
         switch (a_mode) {
             case PushUpMode::kSubtle: return 0.5f;
@@ -150,5 +120,4 @@ namespace OS {
         }
         return plan;
     }
-
 }  // namespace OS

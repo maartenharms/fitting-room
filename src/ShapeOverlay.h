@@ -5,48 +5,14 @@
 #include <string>
 #include <vector>
 
-// The Shape overlay: node scales laid over a character, PER CHARACTER.
-//
-// ⚠ NOTHING IS STORED HERE OR ANYWHERE ELSE IN FITTING ROOM, AND THAT IS THE
-// DESIGN. RaceMenu's NiTransformInterface serialises its own overrides into its
-// co-save, keyed by reference, node and key name, so a value written under our
-// key comes back on the next load without us keeping a copy. This is the same
-// call BodyWeight makes and for the same reason: a second copy of a value
-// somebody else persists disagrees with the original the moment anything but us
-// moves it. It is also why the Shape page needs no Outfit codec bump and no
-// term in EditorGate::StillDirty. There is no staged edit to commit, because
-// the slider IS the edit.
-//
-// ⚠ PER CHARACTER WAS THE USER'S CALL (2026-08-06), not an inherited default.
-// Eyes and brows shipped per character and were moved to per outfit; body
-// weight stayed per character; this was asked rather than assumed a third time.
-// Read that before "making it consistent with the outfit" - it already is
-// consistent, with the other per-character dimension.
-//
-// ⚠ NO HEAD REBUILD ANYWHERE IN THIS, which is the whole reason it is worth
-// more than the eye and brow work. A node transform moves a bone; it does not
-// re-bake a face, so neither the hair-tint loss nor the complexion damage that
-// confines eyes and brows to the player applies here. The overrides are keyed
-// by REFERENCE rather than by actor base, so there is no unique-base refusal
-// either: a generic actor may be shaped and only that one instance changes.
-// Whether followers survive it in practice is a field question, not a
-// derivation, and it is the first thing to test.
+// The Shape overlay: node scales laid over a character, per character
 namespace OS::ShapeOverlay {
-
-    // Our key inside RaceMenu's transform store, matching the idiom
-    // RaceMenuMorphApi already uses for body morphs. Everything written goes
-    // under this and nothing else is ever touched: a real preset in the
-    // reference load order carries transforms under RMX_Head and RMXPlugin, so
-    // other mods are layering through the same system by name and a broad
-    // clear would take their work with ours.
+    // Our key inside RaceMenu's transform store, matching the idiom RaceMenuMorphApi already uses for body morphs
     inline constexpr const char* kOwnedKey = "FittingRoom.Shape";
 
     // A scale of exactly this is "not adjusted" and is never written.
     inline constexpr float kDefaultScale = 1.0f;
 
-    // How close to kDefaultScale still counts as untouched. A slider drag lands
-    // on values like 0.99999994, and writing those as overrides would leave a
-    // key on every bone the user ever nudged and then put back.
     inline constexpr float kDefaultEpsilon = 0.0005f;
 
     enum class Group : std::uint8_t {
@@ -66,87 +32,48 @@ namespace OS::ShapeOverlay {
         return "";
     }
 
-    // One control on the page, and the one or two bones it drives.
-    //
-    // ⚠ NAMED FOR WHAT IT DOES, NOT FOR THE BONE. "Forearms" is a control; "NPC
-    // L Forearm [LLar]" is an implementation detail, and a free-text node field
-    // would be a debug tool rather than a feature.
-    //
-    // ⚠ LEFT AND RIGHT MOVE TOGETHER. Every paired control writes both bones
-    // with one value. Asymmetry is a sculpting request and this is not a
-    // sculptor; RaceMenu is, and it is already installed.
-    // ⚠ label AND key ARE BOTH HERE ON PURPOSE. key is what the page draws,
-    // through FUCK::Translate; label is the English behind it, and it is what
-    // the log prints. Logging the key would put "$FR_Shape_Forearms" in a field
-    // report, and logging the translated string would put it there in the
-    // player's language, which is worse. The value in tools/add_keys.py for
-    // each key is this label.
     struct Slider {
         const char* id;       // stable across renames, used in logs
         const char* label;    // the English, and the fallback if a key is missing
-        const char* key;      // "$FR_Shape_..." as the translations file spells it
+        const char* key;      // "$MFR_Shape_..." as the translations file spells it
         Group       group;
         const char* bones[2]; // second is nullptr for the unpaired ones
         float       minScale;
         float       maxScale;
     };
 
-    // ⚠ CLAMPS ARE PER CONTROL AND NOT GLOBAL. A hand at 1.15 reads as a
-    // character with big hands; a chest at 1.15 reads as a bug, because scale
-    // is inherited down the skeleton and a spine bone drags everything above it
-    // with it. The parts nobody looks at closely get room, the parts that carry
-    // the silhouette get less.
-    //
-    // ⚠ SCALE INHERITS DOWN THE HIERARCHY, which is why there is no separate
-    // control for anything below a bone already listed. Scaling the upper arm
-    // takes the forearm and the hand with it, and Forearms and Hands then act
-    // relative to whatever Arms already did. That is the SAM-style behaviour
-    // this is imitating, not a defect.
-    //
-    // ⚠ VANILLA SKELETON NODES ONLY, ON PURPOSE, FOR THE FIRST PASS. Breast and
-    // butt bones exist on XPMSSE and the 3BA-family skeletons and are the
-    // obvious next entries, but a bone that is absent fails silently: the
-    // override is stored and nothing moves. Putting a skeleton-dependent
-    // control in the first field test would make a null result unreadable,
-    // because "the mechanism does not work" and "your skeleton lacks that bone"
-    // look identical from the chair.
-    //
-    // ⚠ THE TRAILING SPACE IN "NPC L Foot [Lft ]" IS REAL. Vanilla's foot and
-    // COM nodes pad their bracketed short name to four characters, and a lookup
-    // for "[Lft]" matches nothing at all.
+    // Clamps are per control and not global
     inline constexpr Slider kSliders[] = {
-        { "head", "Head size", "$FR_Shape_Head", Group::kHeadNeck,
+        { "head", "Head size", "$MFR_Shape_Head", Group::kHeadNeck,
           { "NPC Head [Head]", nullptr },                        0.90f, 1.10f },
-        { "neck", "Neck", "$FR_Shape_Neck", Group::kHeadNeck,
+        { "neck", "Neck", "$MFR_Shape_Neck", Group::kHeadNeck,
           { "NPC Neck [Neck]", nullptr },                        0.90f, 1.10f },
 
-        { "chest", "Chest", "$FR_Shape_Chest", Group::kTorso,
+        { "chest", "Chest", "$MFR_Shape_Chest", Group::kTorso,
           { "NPC Spine2 [Spn2]", nullptr },                      0.92f, 1.08f },
-        { "waist", "Waist", "$FR_Shape_Waist", Group::kTorso,
+        { "waist", "Waist", "$MFR_Shape_Waist", Group::kTorso,
           { "NPC Spine1 [Spn1]", nullptr },                      0.92f, 1.08f },
-        { "shoulders", "Shoulders", "$FR_Shape_Shoulders", Group::kTorso,
+        { "shoulders", "Shoulders", "$MFR_Shape_Shoulders", Group::kTorso,
           { "NPC L Clavicle [LClv]", "NPC R Clavicle [RClv]" },   0.90f, 1.10f },
 
-        { "arms", "Arms", "$FR_Shape_Arms", Group::kArms,
+        { "arms", "Arms", "$MFR_Shape_Arms", Group::kArms,
           { "NPC L UpperArm [LUar]", "NPC R UpperArm [RUar]" },   0.90f, 1.10f },
-        { "forearms", "Forearms", "$FR_Shape_Forearms", Group::kArms,
+        { "forearms", "Forearms", "$MFR_Shape_Forearms", Group::kArms,
           { "NPC L Forearm [LLar]", "NPC R Forearm [RLar]" },     0.90f, 1.10f },
-        { "hands", "Hands", "$FR_Shape_Hands", Group::kArms,
+        { "hands", "Hands", "$MFR_Shape_Hands", Group::kArms,
           { "NPC L Hand [LHnd]", "NPC R Hand [RHnd]" },           0.85f, 1.15f },
 
-        { "thighs", "Thighs", "$FR_Shape_Thighs", Group::kLegs,
+        { "thighs", "Thighs", "$MFR_Shape_Thighs", Group::kLegs,
           { "NPC L Thigh [LThg]", "NPC R Thigh [RThg]" },         0.90f, 1.10f },
-        { "calves", "Calves", "$FR_Shape_Calves", Group::kLegs,
+        { "calves", "Calves", "$MFR_Shape_Calves", Group::kLegs,
           { "NPC L Calf [LClf]", "NPC R Calf [RClf]" },           0.90f, 1.10f },
-        { "feet", "Feet", "$FR_Shape_Feet", Group::kLegs,
+        { "feet", "Feet", "$MFR_Shape_Feet", Group::kLegs,
           { "NPC L Foot [Lft ]", "NPC R Foot [Rft ]" },           0.85f, 1.15f },
     };
 
     inline constexpr std::size_t kSliderCount = sizeof(kSliders) / sizeof(kSliders[0]);
 
-    // Every value the page holds, in kSliders order. Index-parallel by
-    // construction: the page draws from kSliders and writes back by the same
-    // index, so a new control can never be added to one and not the other.
+    // Every value the page holds, in kSliders order
     using Values = std::vector<float>;
 
     [[nodiscard]] inline Values DefaultValues() {
@@ -168,25 +95,14 @@ namespace OS::ShapeOverlay {
         return a_scale;
     }
 
-    // One bone's worth of work for the engine boundary to carry out.
-    //
-    // ⚠ remove IS NOT "write 1.0". Storing an identity override leaves our key
-    // sitting on a bone the user put back, which then shows up in anyone else's
-    // VisitNodes and in RaceMenu's own co-save forever. A control returned to
-    // its default drops the override instead, so an untouched character carries
-    // no Fitting Room key at all.
+    // One bone's worth of work for the engine boundary to carry out. remove is not "write 1.0"
     struct Adjustment {
         std::string bone;
         float       scale{ kDefaultScale };
         bool        remove{ false };
     };
 
-    // What one control's bones need, which is what a slider drag pushes.
-    //
-    // Out-of-range values are clamped here rather than refused. They can only
-    // arrive from a stored override that a different mod or an older build
-    // wrote wider than we allow, and clamping shows the user something they can
-    // then move, where refusing would show a control that does nothing.
+    // What one control's bones need, which is what a slider drag pushes
     [[nodiscard]] inline std::vector<Adjustment> PlanFor(std::size_t a_index,
                                                          float       a_scale) {
         std::vector<Adjustment> plan;
@@ -209,10 +125,7 @@ namespace OS::ShapeOverlay {
         return plan;
     }
 
-    // What to push for a complete set of values. Always covers every bone of
-    // every control, because the page is authoritative: a control the user
-    // dragged back to default has to produce a removal, not an absence, or the
-    // previous value stays on the character.
+    // What to push for a complete set of values
     [[nodiscard]] inline std::vector<Adjustment> BuildPlan(const Values& a_values) {
         std::vector<Adjustment> plan;
         plan.reserve(kSliderCount * 2);
@@ -243,18 +156,7 @@ namespace OS::ShapeOverlay {
         bool        present{ false };  // an override under our key exists
     };
 
-    // Rebuild the page's values from what is actually on the character.
-    //
-    // ⚠ THE FIRST BONE OF A PAIR WINS AND THE SECOND IS ONLY A FALLBACK. We
-    // always write both sides with one value, so the two agreeing is the normal
-    // case and there is no meaning to average. They disagree only when
-    // something outside Fitting Room wrote our key, which is not a state to
-    // model - taking the left is a defined answer where averaging would invent
-    // a third value neither bone holds.
-    //
-    // A bone with no override reads as the default, so a character shaped
-    // before an update that added controls comes back with the new ones
-    // untouched rather than at whatever the vector happened to be sized to.
+    // Rebuild the page's values from what is actually on the character
     [[nodiscard]] inline Values ReadBack(const std::vector<Reading>& a_readings) {
         Values values = DefaultValues();
         for (std::size_t i = 0; i < kSliderCount; ++i) {
@@ -278,5 +180,4 @@ namespace OS::ShapeOverlay {
         }
         return values;
     }
-
 }  // namespace OS::ShapeOverlay

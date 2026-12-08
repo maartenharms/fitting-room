@@ -1,7 +1,6 @@
 #include "StyleRef.h"
 
 namespace OS::StyleRef {
-
     RE::TESObjectARMO* Resolve(const StyleRefKey& a_key) {
         if (a_key.modName.empty()) {
             return nullptr;
@@ -44,7 +43,7 @@ namespace OS::StyleRef {
             case RE::FormType::Ammo:
                 return form->As<RE::TESBoundObject>();
             default:
-                return nullptr;  // a key that no longer names a style form
+                return nullptr;
         }
     }
 
@@ -60,5 +59,4 @@ namespace OS::StyleRef {
         a_out.localFormID = a_form->GetLocalFormID();
         return true;
     }
-
 }  // namespace OS::StyleRef

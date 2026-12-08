@@ -4,13 +4,10 @@
 #include <optional>
 
 namespace OS::OutfitTabs {
-
     inline constexpr int kNoForcedSelection = -1;
     inline constexpr int kForceEquippedGear = -2;
 
-    // SetSelected is a one-frame request, not a description of which library
-    // entry is active. Reapplying it for the inactive state makes every saved
-    // tab click bounce straight back to Equipped gear.
+    // SetSelected is a one-frame request, not a description of which library entry is active
     [[nodiscard]] inline constexpr bool ShouldForceEquipped(
         bool, int a_forcedSelection) {
         return a_forcedSelection == kForceEquippedGear;
@@ -25,16 +22,13 @@ namespace OS::OutfitTabs {
         return a_logical <= 0 ? -1 : a_logical - 1;
     }
 
-    // SetSelected accepts either a saved-outfit index or the dedicated
-    // Equipped-gear sentinel. Centralising this keeps open, target-switch and
-    // final-delete transitions from accidentally passing plain -1 ("no force").
+    // SetSelected accepts either a saved-outfit index or the dedicated Equipped-gear sentinel
     [[nodiscard]] inline constexpr int ForcedSelectionForActive(int a_active) {
         return a_active >= 0 ? a_active : kForceEquippedGear;
     }
 
-    // FLICK can report the previously selected tab active early in the frame
-    // before it reaches a later tab carrying SetSelected. While a one-shot
-    // programmatic selection is pending, only that target may mutate the model.
+    // FLICK can report the previously selected tab active early in the frame before it reaches a later tab carrying
+    // SetSelected
     [[nodiscard]] inline constexpr bool ShouldAcceptActivation(
         int a_reportedActive, int a_forcedSelection) {
         if (a_forcedSelection == kNoForcedSelection) {
@@ -65,11 +59,7 @@ namespace OS::OutfitTabs {
         return ActiveFromLogical(logical);
     }
 
-    // Vertical wheel input is the practical horizontal navigation affordance
-    // most mice provide. Claim it whenever the pointer is over a tab strip
-    // containing saved outfits, even if every tab currently fits. The returned
-    // active index feeds the existing one-shot SetSelected path, which also
-    // asks ImGui to reveal the newly selected tab when scrolling is necessary.
+    // Vertical wheel input is the practical horizontal navigation affordance most mice provide
     [[nodiscard]] inline std::optional<int> WheelCycleRequest(
         int a_active, int a_outfitCount, float a_wheel,
         bool a_stripHovered) {
@@ -78,5 +68,4 @@ namespace OS::OutfitTabs {
         }
         return Cycle(a_active, a_outfitCount, /*next/right*/ a_wheel < 0.0f);
     }
-
 }  // namespace OS::OutfitTabs

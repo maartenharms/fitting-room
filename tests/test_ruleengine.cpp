@@ -96,14 +96,10 @@ int main() {
         CHECK(cleared.base.kind == BaseKind::kKeep);
         CHECK(cleared.overlay.empty());
 
-        // Settle after clearing: once the caller notes the cleared ("nothing")
-        // target as applied, re-deriving it again must be kNoChange. A bug
-        // that keeps re-emitting kApply of the same nothing-target every tick
-        // would be a visible repeated refresh in-game.
         e.NoteApplied(cleared, 200.0);
         CHECK(e.Evaluate(rules, s).outcome == Outcome::kNoChange);
     }
-    {  // same visible outfit reached through a DIFFERENT rule is still a new
+    {  // same visible outfit reached through a different rule is still a new
        // target: the comparison keys on ruleId too, not just the visible look
         RuleSet rules = { MakeRule("a", 50, "Same"), MakeRule("b", 10, "Same") };
         rules[0].id = "a";
@@ -134,8 +130,6 @@ int main() {
         CHECK(afterLoad.ruleId == "r");
     }
     {  // pin accessor smoke test: SetPinned/ClearPin/IsPinned move the bits;
-       // Evaluate's and NoteApplied's actual consultation of pinned_ is
-       // covered by the dedicated pin tests further below.
         RuleEngine e;
         CHECK(!e.IsPinned());
         e.SetPinned("Foo");
@@ -168,9 +162,6 @@ int main() {
         CHECK(lands.ruleId == "b");
     }
     {  // repeated Evaluate calls with nothing ever applied stay kApply:
-       // hasApplied_ is false throughout, so there is no window to burn. (The
-       // menu-cannot-act case is exercised for real further below, once a
-       // target has actually been applied and there is a window to protect.)
         RuleSet rules = { MakeRule("a", 50, "A") };
         RuleEngine e;
         e.SetMinDwellSeconds(5.0f);
@@ -237,12 +228,7 @@ int main() {
         CHECK(crouched.outcome == Outcome::kApply);
         CHECK(crouched.ruleId == "crouch");
     }
-    {  // ...and STANDING BACK UP bypasses too, which is where sneak departs
-       // from combat. Combat only exempts its rising edge, because a rule that
-       // becomes true on combat exit is the peace outfit and nothing about it
-       // is urgent. Crouch is a button the player just pressed in both
-       // directions, so getting the previous look back has to be as prompt as
-       // losing it was. Under the old combat-only rule this case suppressed.
+    {  // ...and standing back up bypasses too, which is where sneak departs
         RuleSet   rules = { MakeRule("stand", 10, "A"), MakeRule("crouch", 50, "B") };
         Condition sneak;
         sneak.kind          = ConditionKind::kSneaking;
@@ -262,10 +248,7 @@ int main() {
         CHECK(standing.outcome == Outcome::kApply);
         CHECK(standing.ruleId == "stand");
     }
-    {  // the exemption is per-kind: a sneak edge must NOT let an unrelated rule
-       // skip the dwell. Without the per-clause check this passes the window to
-       // whatever happens to be winning, which is exactly the flapping the
-       // dwell exists to prevent.
+    {  // the exemption is per-kind: a sneak edge must not let an unrelated rule
         RuleSet   rules = { MakeRule("outside", 10, "A"), MakeRule("inside", 50, "B") };
         Condition interior;
         interior.kind       = ConditionKind::kInterior;
@@ -287,15 +270,7 @@ int main() {
         CHECK(held.outcome == Outcome::kSuppressed);  // the winner has no sneak clause
         CHECK(held.ruleId == "inside");
     }
-    {  // THE CAST HOLD CLOSING bypasses the dwell. This is the field report of
-       // 2026-08-14, "it takes so long to switch back when we stop casting":
-       // kCasting was missing from WantsBypass, so a casting rule was
-       // dwell-gated in both directions. The falling edge is the one that was
-       // complained about, so it is the one asserted first.
-       //
-       // ⚠ `casting` is a LATCH, not a live read. The engine sees a boolean
-       // that WorldWatch holds true for fCastHoldSeconds, so the false here is
-       // that window expiring rather than a key coming up.
+    {
         RuleSet   rules = { MakeRule("normal", 10, "A"), MakeRule("robe", 50, "B") };
         Condition cast;
         cast.kind           = ConditionKind::kCasting;
@@ -315,11 +290,7 @@ int main() {
         CHECK(back.outcome == Outcome::kApply);
         CHECK(back.ruleId == "normal");
     }
-    {  // ...and the cast itself bypasses too, which is what keeps the ARRIVAL
-       // prompt when something else dressed the player moments earlier. The
-       // sink queues its own evaluate, but an evaluate that arrives inside a
-       // dwell window opened by an unrelated rule is still suppressed without
-       // this.
+    {  // ...and the cast itself bypasses too, which is what keeps the arrival
         RuleSet   rules = { MakeRule("normal", 10, "A"), MakeRule("robe", 50, "B") };
         Condition cast;
         cast.kind           = ConditionKind::kCasting;
@@ -360,19 +331,7 @@ int main() {
         CHECK(held.outcome == Outcome::kSuppressed);
         CHECK(held.ruleId == "inside");
     }
-    {  // ⚠⚠ THE BYPASS ALONE DOES NOT EXPLAIN THE FIELD REPORT, and this test
-       // exists to keep that measured rather than argued. Run the LIVE numbers
-       // (fCastHoldSeconds 6, fMinDwellSeconds 5) as a timeline: the cast lands
-       // at t=0, so the dwell window closes at t=5, and the hold does not close
-       // until t=6. The dwell is already over by then, so removing it changes
-       // nothing about this particular shape - the wait the user feels is the
-       // HOLD, plus however long the expiry takes to be noticed.
-       //
-       // What the bypass does fix is every shape where the two overlap: a hold
-       // shorter than the dwell (which is where tuning this number wants to
-       // go), or an unrelated rule that re-anchored the dwell clock after the
-       // cast. The test above covers those. This one pins the reason the hold
-       // itself still has to come down.
+    {
         RuleSet   rules = { MakeRule("normal", 10, "A"), MakeRule("robe", 50, "B") };
         Condition cast;
         cast.kind           = ConditionKind::kCasting;
@@ -395,7 +354,7 @@ int main() {
         CHECK(back.outcome == Outcome::kApply);
         CHECK(back.ruleId == "normal");
     }
-    {  // leaving combat does NOT bypass: a negated Combat rule waits its turn
+    {  // leaving combat does not bypass: a negated Combat rule waits its turn
         RuleSet rules = { MakeRule("peace", 10, "A"), MakeRule("fight", 50, "B") };
         Condition combat;
         combat.kind = ConditionKind::kCombat;
@@ -420,12 +379,7 @@ int main() {
         CHECK(held.outcome == Outcome::kSuppressed);
         CHECK(held.ruleId == "peace");
     }
-    {  // a rising edge alone is not enough: the WINNING rule must itself
-       // carry a non-negated Combat clause. This is the case that actually
-       // pins WantsCombatBypass - the "entering combat" and "leaving combat"
-       // tests above would both still pass if it returned true
-       // unconditionally, since the leaving-combat case short-circuits on
-       // the edge direction before the winner's clauses ever matter.
+    {  // a rising edge alone is not enough: the winning rule must itself
         RuleSet rules = { MakeRule("a", 50, "A"), MakeRule("b", 10, "B") };
         RuleEngine e;
         e.SetMinDwellSeconds(5.0f);
@@ -444,9 +398,6 @@ int main() {
         CHECK(held.ruleId == "b");
     }
     {  // the exemption survives an unapplied evaluation: the caller could not
-       // act on the first kApply (a menu is open), so the bypass must still
-       // be available on the next tick rather than being consumed by mere
-       // observation
         RuleSet rules = { MakeRule("peace", 10, "A"), MakeRule("fight", 50, "B") };
         Condition combat;
         combat.kind = ConditionKind::kCombat;
@@ -474,8 +425,6 @@ int main() {
         CHECK(fight2.ruleId == "fight");
     }
     {  // the exemption is spent once used: after NoteApplied consumes it, a
-       // further different target inside the same window is suppressed
-       // again, even though it also carries a non-negated Combat clause
         RuleSet rules = { MakeRule("peace", 10, "A"), MakeRule("fight", 50, "B"),
                           MakeRule("third", 30, "C") };
         Condition combat;
@@ -499,9 +448,6 @@ int main() {
         e.NoteApplied(fight, 100.5);
 
         rules[1].enabled = false;  // "third" wins now: still in combat, still
-                                    // inside the window, still carries a
-                                    // Combat clause - but the exemption was
-                                    // already spent on "fight"
         s.nowSeconds     = 100.7;
         const auto held  = e.Evaluate(rules, s);
         CHECK(held.outcome == Outcome::kSuppressed);
@@ -525,7 +471,7 @@ int main() {
         CHECK(d.outcome == Outcome::kPaused);
         CHECK(d.pinnedName.empty());
     }
-    {  // resume lets the engine decide again on the very next evaluation
+    {
         RuleSet rules = { MakeRule("a", 50, "A") };
         RuleEngine e;
         e.SetPinned("Fancy Dress");
@@ -536,11 +482,7 @@ int main() {
         CHECK(d.outcome == Outcome::kApply);
         CHECK(d.ruleId == "a");
     }
-    {  // THE RESUME CASE. Pinning means the user is now wearing something the
-       // engine did not put on them, so the applied target is stale and must
-       // be forgotten. If it were kept, Evaluate after Resume would derive the
-       // same target it "already applied", return kNoChange, and leave the
-       // user stuck in the manually picked outfit forever.
+    {
         RuleSet rules = { MakeRule("a", 50, "A") };
         RuleEngine e;
         WorldSnapshot s;
@@ -556,11 +498,10 @@ int main() {
 
         e.ClearPin();
         const auto resumed = e.Evaluate(rules, s);
-        CHECK(resumed.outcome == Outcome::kApply);  // NOT kNoChange
+        CHECK(resumed.outcome == Outcome::kApply);  // Not kNoChange
         CHECK(resumed.ruleId == "a");
     }
     {  // resume is not suppressed by a dwell window left over from before the
-       // pin: the user asked for the rules back, they get them now
         RuleSet rules = { MakeRule("a", 50, "A") };
         RuleEngine e;
         e.SetMinDwellSeconds(5.0f);
@@ -573,13 +514,7 @@ int main() {
         e.ClearPin();
         CHECK(e.Evaluate(rules, s).outcome == Outcome::kApply);
     }
-    {  // NoteApplied must ignore a decision derived BEFORE the pin but
-       // reported AFTER it. In the real engine, applying is deferred through
-       // RequestRefresh/RunPlayerRefreshWhenSafe behind a BlockingCooldown
-       // gate, so Evaluate and NoteApplied are not adjacent calls - a pin can
-       // land in between. Recording the stale decision would silently undo
-       // SetPinned's forgetting of the applied target and reintroduce THE
-       // RESUME CASE bug: the user stuck in the manually picked outfit.
+    {  // NoteApplied must ignore a decision derived before the pin but
         RuleSet rules = { MakeRule("a", 50, "A") };
         RuleEngine e;
         WorldSnapshot s;
@@ -594,13 +529,10 @@ int main() {
 
         e.ClearPin();
         const auto resumed = e.Evaluate(rules, s);
-        CHECK(resumed.outcome == Outcome::kApply);  // NOT kNoChange
+        CHECK(resumed.outcome == Outcome::kApply);  // Not kNoChange
         CHECK(resumed.ruleId == "a");
     }
     {  // NoteApplied ignores a kPaused decision too: the natural caller shape
-       // is "d = Evaluate(...); NoteApplied(d, now);" called unconditionally,
-       // so a kPaused Decision reaches NoteApplied in production, and its
-       // guard has to tolerate that without side effects.
         RuleSet rules = { MakeRule("a", 50, "A") };
         RuleEngine e;
         e.SetPinned("Fancy Dress");
@@ -614,12 +546,7 @@ int main() {
         CHECK(resumed.ruleId == "a");
     }
 
-    {  // ADDITIVE COMPOSITION - the Helmet Toggle case.
-       //
-       // An overlay-only rule (base kKeep) must layer ON TOP of a lower-priority
-       // outfit rule, not replace it. Before composition went additive this was
-       // the field bug: the pack's helmet rule outranked the user's outfit rule,
-       // won outright, and its kKeep base cancelled the outfit entirely.
+    {  // Additive composition - the Helmet Toggle case.
         Rule outfit       = MakeRule("outfit", 5, "Town Clothes");
         Rule hideHelmet;
         hideHelmet.id          = "helmet";
@@ -639,7 +566,7 @@ int main() {
         // ...and the overlay is applied on top of it.
         CHECK(d.overlay.size() == 1);
         CHECK(d.overlay.count(1) == 1);
-        // Both rules are reported live; the highest-priority MATCH is the
+        // Both rules are reported live; the highest-priority match is the
         // helmet rule even though it set no base.
         CHECK(d.matchedRuleId == "helmet");
         CHECK(d.activeRuleIds.size() == 2);
@@ -648,7 +575,7 @@ int main() {
             CHECK(d.activeRuleIds[1] == "outfit");
         }
     }
-    {  // Overlays merge PER SLOT across every matching rule, and a contested
+    {  // Overlays merge per slot across every matching rule, and a contested
        // slot goes to the higher-priority rule.
         Rule low;
         low.id           = "low";
@@ -676,13 +603,7 @@ int main() {
         CHECK(d.ruleId.empty());                                    // neither named a base
         CHECK(d.base.kind == BaseKind::kKeep);
     }
-    {  // A rule that MATCHES but does nothing is not reported as live.
-       //
-       // This is the shape of a freshly created rule: no conditions, so it
-       // matches everything, and no effects. "+ New Rule" inserts at the top of
-       // the list, so without this it would take matchedRuleId from the rule
-       // actually dressing the player and put a gold "live" wash on a card
-       // doing nothing at all.
+    {  // A rule that matches but does nothing is not reported as live.
         Rule fresh;
         fresh.id        = "fresh";
         fresh.priority  = 99;                 // outranks everything
@@ -693,7 +614,7 @@ int main() {
         const auto d = e.Evaluate(rules, WorldSnapshot{});
         CHECK(d.outcome == Outcome::kApply);
         CHECK(d.base.outfitName == "Town Clothes");  // the outfit still lands
-        CHECK(d.matchedRuleId == "outfit");          // NOT "fresh"
+        CHECK(d.matchedRuleId == "outfit");          // Not "fresh"
         CHECK(d.activeRuleIds.size() == 1);
         if (d.activeRuleIds.size() == 1) {
             CHECK(d.activeRuleIds[0] == "outfit");
@@ -717,24 +638,14 @@ int main() {
         CHECK(d.matchedRuleId == "outfit");
     }
 
-    {  // ⚠ A PACK RULE NEVER EVALUATES. The Rule Library is a CATALOG you import
-       // from, not a set of rules that run. This reverses the original design,
-       // where author-pack rules were live and only their enable checkbox was
-       // yours; the field showed what that actually means, which is a pack rule
-       // sitting in the library marked Active and dressing the player. Nobody
-       // chose that rule, so it does not get to win.
-       //
-       // Keyed on packName rather than on `enabled`, because enabled is the
-       // player's switch for THEIR rules and a pack rule no longer has one.
-       // Importing copies the rule into the save's own set, which clears
-       // packName, and from that moment it is an ordinary rule that runs.
+    {  // A pack rule never evaluates. The Rule Library is a catalog you import
         Rule pack        = MakeRule("frompack", 90, "PackOutfit");
         pack.packName    = "HelmetToggle.json";
         Rule mine        = MakeRule("mine", 10, "MyOutfit");
 
         RuleEngine e;
         const auto d = e.Evaluate(RuleSet{ pack, mine }, WorldSnapshot{});
-        // The pack rule has FAR the higher priority and matches unconditionally,
+        // The pack rule has far the higher priority and matches unconditionally,
         // so if it were evaluated at all it would win outright.
         CHECK(d.outcome == Outcome::kApply);
         CHECK(d.matchedRuleId == "mine");
@@ -743,8 +654,6 @@ int main() {
         const auto none = e.Evaluate(RuleSet{ pack }, WorldSnapshot{});
         CHECK(none.matchedRuleId.empty());
 
-        // ⚠ Importing is what makes it live, and that is the same rule with its
-        // pack tag gone rather than a different code path.
         Rule imported     = pack;
         imported.packName.clear();
         const auto after = e.Evaluate(RuleSet{ imported, mine }, WorldSnapshot{});
@@ -758,57 +667,30 @@ int main() {
         constexpr bool kTouched   = true;
         constexpr bool kJustRead  = false;
 
-        // ⚠ THE ONE THAT LOOKS WRONG AND IS NOT. Auto switching ON suppresses
-        // the exit apply. The heartbeat is already going to re-evaluate within
-        // a couple of seconds, and a hand-picked outfit has to survive closing
-        // the editor - "clear the pin on close" was proposed on 2026-08-04 and
-        // declined the same day for exactly that reason. Anyone "fixing" this
-        // line to the intuitive polarity breaks both.
         CHECK(!ShouldApplyOnEditorExit(kEngineOn, kTouched));
         CHECK(!ShouldApplyOnEditorExit(kEngineOn, kJustRead));
 
-        // Engine off is who this is for: the rules never fire on their own, so
-        // leaving the editor is the one predictable moment to run them.
         CHECK(ShouldApplyOnEditorExit(kEngineOff, kTouched));
 
-        // ...but only after the session actually touched the outfits. Opening
-        // the editor to read the Rules tab and closing it again must not
-        // redress anybody.
         CHECK(!ShouldApplyOnEditorExit(kEngineOff, kJustRead));
     }
 
-    {  // ---- and the pin, which is a SEPARATE question ----------------------
+    {  // ---- and the pin, which is a separate question ----------------------
         using OS::Rules::ShouldClearPinOnEditorExit;
         constexpr bool kTouched     = true;
         constexpr bool kJustRead    = false;
         constexpr bool kOnRulesPick = true;
         constexpr bool kHandPicked  = false;
 
-        // ⚠ NOT GATED ON THE ENGINE, unlike the apply above, and that is the
-        // fix for the complaint that started this: the narrow test only ever
-        // resumed when the editor was left on the outfit the RULES had chosen,
-        // which is exactly the case where nothing had been picked by hand. So
-        // every real outfit switch ended paused with a Resume button to find,
-        // over and over (user 2026-08-06).
         CHECK(ShouldClearPinOnEditorExit(kTouched, kHandPicked));
         CHECK(ShouldClearPinOnEditorExit(kTouched, kOnRulesPick));
 
-        // The old narrow case still resumes on its own, so a session that
-        // changed nothing but was sitting on the rules' pick is unaffected.
         CHECK(ShouldClearPinOnEditorExit(kJustRead, kOnRulesPick));
 
-        // ⚠ THE ONE THAT MUST STAY FALSE. Opening the editor to read something
-        // and closing it again leaves an existing pin exactly where it was;
-        // otherwise merely looking at the Rules tab would undo a pause the user
-        // set deliberately.
         CHECK(!ShouldClearPinOnEditorExit(kJustRead, kHandPicked));
     }
 
     {  // ---- is there anything for a pin to hold off ------------------------
-        //
-        // The Rules tab announced "Auto switching paused" with a Resume button
-        // over a save with no rules in it, which is a pause on nothing and a
-        // click to leave a state with no effect (user 2026-08-08).
         using OS::Rules::AnyRuleCanApply;
 
         CHECK(!AnyRuleCanApply({}));
@@ -818,11 +700,6 @@ int main() {
         live.enabled = true;
         CHECK(AnyRuleCanApply({ live }));
 
-        // ⚠ THE TWO KINDS THAT CANNOT WIN, and skipping them is what makes this
-        // worth writing instead of asking whether the vector is empty. A rule
-        // the player switched off, and a rule the loader kept but marked
-        // invalid, both reach no decision, so a save holding only those has
-        // nothing to pause.
         OS::Rules::Rule off;
         off.id      = "off";
         off.enabled = false;
@@ -835,7 +712,6 @@ int main() {
         CHECK(!AnyRuleCanApply({ broken }));
 
         CHECK(!AnyRuleCanApply({ off, broken }));
-        // One live rule among dead ones is still a reason to pause.
         CHECK(AnyRuleCanApply({ off, broken, live }));
     }
 
