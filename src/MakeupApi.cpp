@@ -39,8 +39,9 @@ namespace OS::MakeupApi {
             if (REL::Module::IsVR()) {
                 return 0;
             }
-            const auto base = reinterpret_cast<std::uintptr_t>(a_player);
-            return base + (REL::Module::IsAE() ? 0xB18u : 0xB10u);
+            // The tint list moved 8 bytes in 1.7.99 (CommonLib's kAE1799ShiftBytes); let CommonLib resolve it
+            // per runtime instead of hard-coding the SE/AE offsets.
+            return reinterpret_cast<std::uintptr_t>(&a_player->GetPlayerRuntimeData().tintMasks);
         }
 
         [[nodiscard]] TintMask** ListData(std::uintptr_t a_base) {
